@@ -1,0 +1,5 @@
+import {
+  "aa-11aa/panelsaw",
+  "aa-11aa/panelsaw/replay",
+  "moonbitlang/core/debug",
+}

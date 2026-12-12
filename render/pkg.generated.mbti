@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "aa-11aa/panelsaw/render"
+
+import {
+  "aa-11aa/panelsaw",
+}
+
+// Values
+pub fn escape_xml(String) -> String
+
+pub fn render_multi_board_svg(@panelsaw.Inventory, Array[@panelsaw.StockItem], @panelsaw.BatchOrder, @panelsaw.MultiBoardPlan, @panelsaw.Inventory) -> String
+
+pub fn render_single_board_svg(@panelsaw.Board, @panelsaw.CutRules, Array[@panelsaw.Part], @panelsaw.CutPlan, title? : String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
