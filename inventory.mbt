@@ -247,6 +247,26 @@ pub fn effective_rules_for_stock(
 }
 
 ///|
+/// Unambiguous length-prefixed encoding of an arbitrary string: "<length>:<raw>".
+/// Because the exact UTF-16 code-unit length precedes `:`, no character inside `s`
+/// (including `:`, `|`, `,`, `;`, whitespace, or Unicode/CJK) can cause a delimiter collision.
+pub fn encode_len_prefixed(s : String) -> String {
+  "\{s.length()}:\{s}"
+}
+
+///|
+/// Unambiguous length-prefixed encoding of an ordered tuple of strings.
+pub fn encode_tuple_key(parts : Array[String]) -> String {
+  let buf = StringBuilder()
+  buf.write_string("\{parts.length()}[")
+  for p in parts {
+    buf.write_string("\{p.length()}:\{p};")
+  }
+  buf.write_string("]")
+  buf.to_string()
+}
+
+///|
 /// Check whether a string is empty or consists solely of whitespace characters.
 fn is_blank(s : String) -> Bool {
   if s.length() == 0 {
@@ -596,14 +616,30 @@ pub fn validate_inventory_integrity(
   }
 
   // Unique (parent_stock_id, source_batch_id, source_node_id) source keys for remnants,
-  // and strict parent-child consistency whenever parent exists in the snapshot.
-  let source_keys : Map[String, String] = Map([])
+  // tracked via a structural 3-level nested Map (parent_id -> batch_id -> node_id -> stock_id)
+  // so no string delimiter concatenation or escaping collision is possible.
+  let source_keys : Map[String, Map[String, Map[Int32, String]]] = Map([])
   for item in inventory.items {
     if item.kind == ReusableRemnant {
       match (item.parent_stock_id, item.source_node_id) {
         (Some(pid), Some(nid)) => {
-          let key = "\{pid}|\{item.source_batch_id}|\{nid}"
-          match source_keys.get(key) {
+          let by_batch = match source_keys.get(pid) {
+            Some(m) => m
+            None => {
+              let m : Map[String, Map[Int32, String]] = Map([])
+              source_keys[pid] = m
+              m
+            }
+          }
+          let by_node = match by_batch.get(item.source_batch_id) {
+            Some(m) => m
+            None => {
+              let m : Map[Int32, String] = Map([])
+              by_batch[item.source_batch_id] = m
+              m
+            }
+          }
+          match by_node.get(nid) {
             Some(first_id) =>
               issues.push(
                 make_batch_issue(
@@ -617,7 +653,7 @@ pub fn validate_inventory_integrity(
                   node_id=Some(nid),
                 ),
               )
-            None => source_keys[key] = item.id
+            None => by_node[nid] = item.id
           }
         }
         _ => ()
@@ -759,7 +795,7 @@ pub fn validate_inventory_integrity(
 
     for child in children {
       child_ids.push(child.id)
-      if child.source_batch_id.length() > 0 {
+      if !is_blank(child.source_batch_id) {
         match first_batch {
           None => {
             first_batch = Some(child.source_batch_id)

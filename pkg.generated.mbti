@@ -46,6 +46,10 @@ pub fn empty_batch_stats() -> BatchStats
 
 pub fn empty_stats() -> PlanStats
 
+pub fn encode_len_prefixed(String) -> String
+
+pub fn encode_tuple_key(Array[String]) -> String
+
 pub fn format_dir(CutDirection) -> String
 
 pub fn format_grain(GrainDirection) -> String

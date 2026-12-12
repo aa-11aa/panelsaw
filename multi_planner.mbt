@@ -906,8 +906,9 @@ pub fn compare_business_scores(a : BusinessScore, b : BusinessScore) -> Int32 {
 
 ///|
 /// Compute a canonical, ID-free business signature for a multi-board, multi-batch scenario.
-/// Excludes all scenario numbers, stock IDs, board IDs, batch IDs, and part IDs so two
-/// scenarios with identical business data always produce the exact same signature.
+/// Uses unambiguous length-prefixed tuple encoding (`encode_tuple_key`) for every field and
+/// collection so free-text fields (such as material names containing `:`, `|`, `,`, `;`,
+/// spaces, or Unicode/CJK) and differing list structures can never collide.
 pub fn scenario_business_signature(
   inventory : Inventory,
   orders : Array[BatchOrder],
@@ -915,45 +916,66 @@ pub fn scenario_business_signature(
   let stock_strs : Array[String] = []
   for item in inventory.items {
     stock_strs.push(
-      "\{@debug.to_string(item.kind)}:\{item.width}x\{item.height}:\{item.material}:\{item.thickness}:\{format_grain(item.grain)}:\{@debug.to_string(item.status)}:\{item.is_trimmed}",
+      encode_tuple_key([
+        @debug.to_string(item.kind),
+        "\{item.width}",
+        "\{item.height}",
+        item.material,
+        "\{item.thickness}",
+        format_grain(item.grain),
+        @debug.to_string(item.status),
+        "\{item.is_trimmed}",
+      ]),
     )
   }
   stock_strs.sort_by(fn(a, b) { a.compare(b) })
 
-  let buf = StringBuilder()
-  buf.write_string("INV[")
-  for i = 0; i < stock_strs.length(); i = i + 1 {
-    if i > 0 {
-      buf.write_string(",")
-    }
-    buf.write_string(stock_strs[i])
-  }
-  buf.write_string("]|ORD[")
-  for oi = 0; oi < orders.length(); oi = oi + 1 {
-    if oi > 0 {
-      buf.write_string(";")
-    }
-    let ord = orders[oi]
+  let order_strs : Array[String] = []
+  for ord in orders {
     let part_strs : Array[String] = []
     for op in ord.parts {
       part_strs.push(
-        "\{op.part.width}x\{op.part.height}:\{op.part.allow_rotate}:\{op.material}:\{op.thickness}:\{format_grain(op.grain)}",
+        encode_tuple_key([
+          "\{op.part.width}",
+          "\{op.part.height}",
+          "\{op.part.allow_rotate}",
+          op.material,
+          "\{op.thickness}",
+          format_grain(op.grain),
+        ]),
       )
     }
     part_strs.sort_by(fn(a, b) { a.compare(b) })
-    buf.write_string(
-      "r=(\{ord.rules.kerf},\{ord.rules.trim_left},\{ord.rules.trim_right},\{ord.rules.trim_top},\{ord.rules.trim_bottom},\{ord.rules.max_stages})|rt=\{@debug.to_string(ord.remnant_trim)}|rec=(\{ord.recovery.min_width},\{ord.recovery.min_height},\{ord.recovery.min_area},\{ord.recovery.allow_swap_dimensions})|p=(",
-    )
-    for pi = 0; pi < part_strs.length(); pi = pi + 1 {
-      if pi > 0 {
-        buf.write_string(",")
-      }
-      buf.write_string(part_strs[pi])
+    let rules_enc = encode_tuple_key([
+      "\{ord.rules.kerf}",
+      "\{ord.rules.trim_left}",
+      "\{ord.rules.trim_right}",
+      "\{ord.rules.trim_top}",
+      "\{ord.rules.trim_bottom}",
+      "\{ord.rules.max_stages}",
+    ])
+    let retrim_enc = match ord.remnant_trim {
+      NoRetrim => encode_tuple_key(["NoRetrim"])
+      ExplicitRetrim(l, r, t, b) =>
+        encode_tuple_key(["ExplicitRetrim", "\{l}", "\{r}", "\{t}", "\{b}"])
     }
-    buf.write_string(")")
+    let rec_enc = encode_tuple_key([
+      "\{ord.recovery.min_width}",
+      "\{ord.recovery.min_height}",
+      "\{ord.recovery.min_area}",
+      "\{ord.recovery.allow_swap_dimensions}",
+    ])
+    order_strs.push(
+      encode_tuple_key([
+        rules_enc,
+        retrim_enc,
+        rec_enc,
+        encode_tuple_key(part_strs),
+      ]),
+    )
   }
-  buf.write_string("]")
-  buf.to_string()
+
+  encode_tuple_key([encode_tuple_key(stock_strs), encode_tuple_key(order_strs)])
 }
 
 ///|
