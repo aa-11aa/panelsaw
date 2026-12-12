@@ -4,7 +4,7 @@ priv struct DemoRng {
 }
 
 ///|
-fn DemoRng::next_int(self : DemoRng, bound : Int) -> Int {
+fn DemoRng::next_int(self : DemoRng, bound : Int32) -> Int32 {
   self.state = (self.state * 6364136223846793005L + 1442695040888963407L) &
     0x7FFF_FFFF_FFFF_FFFFL
   let v = ((self.state >> 16) % bound.to_int64()).to_int()
@@ -212,8 +212,29 @@ fn main {
     },
     input_issues: [],
   }
-  let val4 = @panelsaw.validate_plan(bad_plan, p4)
+  let val4 = @panelsaw.validate_plan_against(b4, r4, p4, bad_plan)
   print_validation("Case 4 Counterexample Replay", val4)
+  println("")
+
+  // 4b. External order mismatch counterexample (internally valid plan violates external order)
+  println("--- Case 4b: External Order Mismatch (validate_plan_against) ---")
+  let ext_board : @panelsaw.Board = { width: 1000, height: 500, }
+  let ext_rules = @panelsaw.CutRules::uniform_trim(3, 10, 2)
+  let ext_parts : Array[@panelsaw.Part] = [
+    { id: "A", width: 400, height: 200, allow_rotate: false, },
+    { id: "B", width: 400, height: 277, allow_rotate: false, },
+  ]
+  let cheated_plan = @panelsaw.plan_vertical_first(
+    { width: 1100, height: 600, },
+    @panelsaw.CutRules::simple(0, 3),
+    ext_parts,
+  )
+  let val_internal = @panelsaw.validate_plan(cheated_plan, ext_parts)
+  let val_external = @panelsaw.validate_plan_against(
+    ext_board, ext_rules, ext_parts, cheated_plan,
+  )
+  print_validation("Case 4b Internal Self-Check", val_internal)
+  print_validation("Case 4b External Order Check", val_external)
   println("")
 
   // 5. Batch summary (120 distinct valid inputs x 2 strategies = 240 runs)
@@ -281,7 +302,7 @@ fn main {
       match plan.status {
         Complete => {
           complete_cnt = complete_cnt + 1
-          let v = @panelsaw.validate_plan(plan, parts)
+          let v = @panelsaw.validate_plan_against(board, rules, parts, plan)
           if v.is_valid && v.area_balance_error == 0L {
             validated_cnt = validated_cnt + 1
             if plan.stats.stages_used == 3 {
@@ -293,7 +314,7 @@ fn main {
         }
         Partial => {
           partial_cnt = partial_cnt + 1
-          let v = @panelsaw.validate_plan(plan, parts)
+          let v = @panelsaw.validate_plan_against(board, rules, parts, plan)
           if v.is_valid && v.area_balance_error == 0L {
             validated_cnt = validated_cnt + 1
             if plan.stats.stages_used == 3 {

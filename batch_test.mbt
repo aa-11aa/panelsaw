@@ -5,7 +5,7 @@ priv struct DetRng {
 }
 
 ///|
-fn DetRng::next_int(self : DetRng, bound : Int) -> Int {
+fn DetRng::next_int(self : DetRng, bound : Int32) -> Int32 {
   self.state = (self.state * 6364136223846793005L + 1442695040888963407L) &
     0x7FFF_FFFF_FFFF_FFFFL
   let v = ((self.state >> 16) % bound.to_int64()).to_int()
@@ -25,6 +25,7 @@ test "batch verification: 120 distinct valid inputs x 2 strategies independently
   let mut validation_failed_count = 0
   let mut validated_plans = 0
   let mut stage3_plans = 0
+  let seen_inputs : Map[String, Bool] = Map([])
 
   let strategies : Array[@panelsaw.PlanStrategy] = [
     VerticalFirst,
@@ -80,12 +81,21 @@ test "batch verification: 120 distinct valid inputs x 2 strategies independently
       }
     }
 
+    let sig = StringBuilder()
+    sig.write_string(
+      "\{bw}x\{bh}|k=\{kerf}|t=\{trim_l},\{trim_r},\{trim_t},\{trim_b}|s=\{max_stages}|",
+    )
+    for p in parts {
+      sig.write_string("\{p.width}x\{p.height}:\{p.allow_rotate};")
+    }
+    seen_inputs[sig.to_string()] = true
+
     for strat in strategies {
       let plan = @panelsaw.plan_cuts(board, rules, parts, strat)
       match plan.status {
         Complete => {
           complete_count = complete_count + 1
-          let v = @panelsaw.validate_plan(plan, parts)
+          let v = @panelsaw.validate_plan_against(board, rules, parts, plan)
           if v.is_valid && v.area_balance_error == 0L {
             validated_plans = validated_plans + 1
             if plan.stats.stages_used == 3 {
@@ -97,7 +107,7 @@ test "batch verification: 120 distinct valid inputs x 2 strategies independently
         }
         Partial => {
           partial_count = partial_count + 1
-          let v = @panelsaw.validate_plan(plan, parts)
+          let v = @panelsaw.validate_plan_against(board, rules, parts, plan)
           if v.is_valid && v.area_balance_error == 0L {
             validated_plans = validated_plans + 1
             if plan.stats.stages_used == 3 {
@@ -110,7 +120,7 @@ test "batch verification: 120 distinct valid inputs x 2 strategies independently
         NoPlanFound => {
           no_plan_count = no_plan_count + 1
           // Must NOT be counted as validation success.
-          let v = @panelsaw.validate_plan(plan, parts)
+          let v = @panelsaw.validate_plan_against(board, rules, parts, plan)
           assert_false(v.is_valid)
         }
         InvalidInput => validation_failed_count = validation_failed_count + 1
@@ -118,11 +128,13 @@ test "batch verification: 120 distinct valid inputs x 2 strategies independently
     }
   }
 
+  assert_eq(seen_inputs.length(), 120)
   assert_eq(complete_count + partial_count + no_plan_count, 240)
   assert_eq(validation_failed_count, 0)
   assert_eq(validated_plans, complete_count + partial_count)
-  assert_true(complete_count > 0)
-  assert_true(partial_count > 0)
-  assert_true(no_plan_count > 0)
-  assert_true(stage3_plans > 0)
+  assert_eq(complete_count, 125)
+  assert_eq(partial_count, 95)
+  assert_eq(no_plan_count, 20)
+  assert_eq(validated_plans, 220)
+  assert_eq(stage3_plans, 106)
 }

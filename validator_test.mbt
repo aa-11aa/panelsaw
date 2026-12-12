@@ -524,3 +524,330 @@ test "independence: non-overlapping geometric layout with unexecutable cut seque
   assert_eq(res.issues[0].step, Some(3))
   assert_eq(res.issues[0].parent_id, Some(2))
 }
+
+///|
+test "external order 1: original kerf 3mm, plan alters kerf to 0mm -> rejected" {
+  let orig_board : @panelsaw.Board = { width: 1000, height: 500, }
+  let orig_rules = @panelsaw.CutRules::simple(3, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "P1", width: 500, height: 500, allow_rotate: false, },
+    { id: "P2", width: 500, height: 500, allow_rotate: false, },
+  ]
+  // Plan cheats by switching kerf to 0 mm so two 500-wide parts fit in 1000 mm
+  let cheated = @panelsaw.plan_vertical_first(
+    orig_board,
+    @panelsaw.CutRules::simple(0, 2),
+    parts,
+  )
+  assert_eq(cheated.status, Complete)
+  assert_true(@panelsaw.validate_plan(cheated, parts).is_valid)
+
+  let ext = @panelsaw.validate_plan_against(
+    orig_board, orig_rules, parts, cheated,
+  )
+  assert_false(ext.is_valid)
+  assert_eq(ext.issues.length(), 1)
+  assert_eq(ext.issues[0].code, RulesKerfMismatch)
+}
+
+///|
+test "external order 2: original 2-stage, plan relaxes to 3-stage -> rejected" {
+  let orig_board : @panelsaw.Board = { width: 1000, height: 600, }
+  let orig_rules = @panelsaw.CutRules::simple(3, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "P1", width: 600, height: 300, allow_rotate: false, },
+    { id: "P2", width: 400, height: 290, allow_rotate: false, },
+    { id: "P3", width: 390, height: 590, allow_rotate: false, },
+  ]
+  // Plan cheats by relaxing max_stages to 3
+  let cheated = @panelsaw.plan_vertical_first(
+    orig_board,
+    @panelsaw.CutRules::simple(3, 3),
+    parts,
+  )
+  assert_eq(cheated.status, Complete)
+  assert_eq(cheated.stats.stages_used, 3)
+  assert_true(@panelsaw.validate_plan(cheated, parts).is_valid)
+
+  let ext = @panelsaw.validate_plan_against(
+    orig_board, orig_rules, parts, cheated,
+  )
+  assert_false(ext.is_valid)
+  assert_eq(ext.issues.length(), 1)
+  assert_eq(ext.issues[0].code, RulesMaxStagesMismatch)
+}
+
+///|
+test "external order 3: original board 1000x500, plan expands board -> rejected" {
+  let orig_board : @panelsaw.Board = { width: 1000, height: 500, }
+  let orig_rules = @panelsaw.CutRules::simple(3, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "P1", width: 600, height: 500, allow_rotate: false, },
+    { id: "P2", width: 500, height: 500, allow_rotate: false, },
+  ]
+  // Plan cheats by expanding board to 1200x500
+  let cheated = @panelsaw.plan_vertical_first(
+    { width: 1200, height: 500, },
+    orig_rules,
+    parts,
+  )
+  assert_eq(cheated.status, Complete)
+  assert_true(@panelsaw.validate_plan(cheated, parts).is_valid)
+
+  let ext = @panelsaw.validate_plan_against(
+    orig_board, orig_rules, parts, cheated,
+  )
+  assert_false(ext.is_valid)
+  assert_eq(ext.issues.length(), 1)
+  assert_eq(ext.issues[0].code, BoardMismatch)
+}
+
+///|
+test "external order 4: original 10mm four-side trim, plan cancels trim -> rejected" {
+  let orig_board : @panelsaw.Board = { width: 1000, height: 500, }
+  let orig_rules = @panelsaw.CutRules::uniform_trim(3, 10, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "P1", width: 400, height: 495, allow_rotate: false, },
+  ]
+  // Plan cheats by removing four-side trim so 495mm height fits in 500mm raw board
+  let cheated = @panelsaw.plan_vertical_first(
+    orig_board,
+    @panelsaw.CutRules::simple(3, 2),
+    parts,
+  )
+  assert_eq(cheated.status, Complete)
+  assert_true(@panelsaw.validate_plan(cheated, parts).is_valid)
+
+  let ext = @panelsaw.validate_plan_against(
+    orig_board, orig_rules, parts, cheated,
+  )
+  assert_false(ext.is_valid)
+  assert_eq(ext.issues.length(), 1)
+  assert_eq(ext.issues[0].code, RulesTrimMismatch)
+}
+
+///|
+test "external order 5: internally self-consistent plan violates all external order fields" {
+  let orig_board : @panelsaw.Board = { width: 1000, height: 500, }
+  let orig_rules = @panelsaw.CutRules::uniform_trim(3, 10, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "A", width: 400, height: 200, allow_rotate: false, },
+    { id: "B", width: 400, height: 277, allow_rotate: false, },
+  ]
+  // Construct a completely self-consistent plan under different board, kerf, trim, and max_stages
+  let alt_board : @panelsaw.Board = { width: 1100, height: 600, }
+  let alt_rules = @panelsaw.CutRules::simple(0, 3)
+  let alt_plan = @panelsaw.plan_vertical_first(alt_board, alt_rules, parts)
+  assert_eq(alt_plan.status, Complete)
+  let internal_res = @panelsaw.validate_plan(alt_plan, parts)
+  assert_true(internal_res.is_valid)
+  assert_eq(internal_res.area_balance_error, 0L)
+
+  let ext = @panelsaw.validate_plan_against(
+    orig_board, orig_rules, parts, alt_plan,
+  )
+  assert_false(ext.is_valid)
+  assert_eq(ext.issues.length(), 4)
+  assert_eq(ext.issues[0].code, BoardMismatch)
+  assert_eq(ext.issues[1].code, RulesKerfMismatch)
+  assert_eq(ext.issues[2].code, RulesTrimMismatch)
+  assert_eq(ext.issues[3].code, RulesMaxStagesMismatch)
+}
+
+///|
+test "external order 6: valid plan passes independent external order verification" {
+  let (base, parts) = make_valid_base_plan()
+  let ext = @panelsaw.validate_plan_against(base.board, base.rules, parts, base)
+  assert_true(ext.is_valid)
+  assert_eq(ext.issues.length(), 0)
+  assert_eq(ext.area_balance_error, 0L)
+  assert_eq(ext.recomputed_stats, Some(base.stats))
+}
+
+///|
+test "boundary: dimensions near MAX_DIMENSION and exact kerf-squeeze threshold" {
+  // Near MAX_DIMENSION (999_999 x 999_999) and exact MAX_DIMENSION (1_000_000 x 1_000_000)
+  let max_board : @panelsaw.Board = {
+    width: @panelsaw.MAX_DIMENSION,
+    height: @panelsaw.MAX_DIMENSION,
+  }
+  let rules_max = @panelsaw.CutRules::simple(5, 2)
+  let parts_max : Array[@panelsaw.Part] = [
+    {
+      id: "NEAR-MAX",
+      width: @panelsaw.MAX_DIMENSION - 10,
+      height: @panelsaw.MAX_DIMENSION - 10,
+      allow_rotate: false,
+    },
+  ]
+  let (plan_max, val_max) = @panelsaw.plan_and_validate(
+    max_board,
+    rules_max,
+    parts_max,
+    VerticalFirst,
+  )
+  assert_eq(plan_max.status, Complete)
+  assert_true(val_max.is_valid)
+  assert_eq(val_max.area_balance_error, 0L)
+  assert_eq(plan_max.stats.board_area, 1_000_000_000_000L)
+
+  // Exact kerf-squeeze boundary: board width 1000, kerf 3.
+  // pos = 997 => 997 + 3 = 1000 >= 1000 (0mm right remnant) -> must be rejected!
+  let squeeze_board : @panelsaw.Board = { width: 1000, height: 500, }
+  let squeeze_rules = @panelsaw.CutRules::simple(3, 2)
+  let squeeze_parts : Array[@panelsaw.Part] = [
+    { id: "S997", width: 997, height: 500, allow_rotate: false, },
+  ]
+  let squeeze_plan = @panelsaw.plan_vertical_first(
+    squeeze_board, squeeze_rules, squeeze_parts,
+  )
+  assert_eq(squeeze_plan.status, NoPlanFound)
+
+  let hand_squeeze : @panelsaw.CutPlan = {
+    board: squeeze_board,
+    rules: squeeze_rules,
+    strategy: VerticalFirst,
+    status: Complete,
+    cuts: [
+      {
+        step: 1,
+        parent_id: 0,
+        direction: Vertical,
+        position: 997,
+        kerf: 3,
+        first_child_id: 1,
+        second_child_id: 2,
+        stage: 1,
+      },
+    ],
+    tree: { root_id: 0, nodes: [], },
+    unplaced_part_ids: [],
+    stats: @panelsaw.empty_stats(),
+    input_issues: [],
+  }
+  let v_sq = @panelsaw.validate_plan_against(
+    squeeze_board, squeeze_rules, squeeze_parts, hand_squeeze,
+  )
+  assert_false(v_sq.is_valid)
+  assert_eq(v_sq.issues[0].code, KerfExceedsSpan)
+
+  // pos = 996 => 996 + 3 = 999 < 1000 (1mm right remnant) -> valid!
+  let ok_parts : Array[@panelsaw.Part] = [
+    { id: "S996", width: 996, height: 500, allow_rotate: false, },
+  ]
+  let (plan_996, val_996) = @panelsaw.plan_and_validate(
+    squeeze_board,
+    squeeze_rules,
+    ok_parts,
+    VerticalFirst,
+  )
+  assert_eq(plan_996.status, Complete)
+  assert_true(val_996.is_valid)
+  assert_eq(val_996.area_balance_error, 0L)
+  assert_eq(plan_996.stats.remnant_area, 500L)
+  assert_eq(plan_996.stats.kerf_loss, 1500L)
+}
+
+///|
+test "boundary: zero-cut complete plan, tampered parent-child links, duplicate tree nodes, invalid stages" {
+  // Zero-cut complete plan via validate_plan_against
+  let board0 : @panelsaw.Board = { width: 620, height: 420, }
+  let rules0 = @panelsaw.CutRules::uniform_trim(3, 10, 2)
+  let parts0 : Array[@panelsaw.Part] = [
+    { id: "EXACT", width: 600, height: 400, allow_rotate: false, },
+  ]
+  let zero_plan : @panelsaw.CutPlan = {
+    board: board0,
+    rules: rules0,
+    strategy: VerticalFirst,
+    status: Complete,
+    cuts: [],
+    tree: {
+      root_id: 0,
+      nodes: [
+        {
+          id: 0,
+          parent_id: None,
+          rect: { x: 10, y: 10, width: 600, height: 400, },
+          kind: FinishedPart("EXACT", false),
+          left_child_id: None,
+          right_child_id: None,
+        },
+      ],
+    },
+    unplaced_part_ids: [],
+    stats: {
+      board_area: 260400L,
+      usable_area: 240000L,
+      trim_loss: 20400L,
+      parts_area: 240000L,
+      kerf_loss: 0L,
+      remnant_area: 0L,
+      cut_count: 0,
+      stages_used: 0,
+      placed_part_count: 1,
+      remnant_count: 0,
+    },
+    input_issues: [],
+  }
+  let v0 = @panelsaw.validate_plan_against(board0, rules0, parts0, zero_plan)
+  assert_true(v0.is_valid)
+  assert_eq(v0.area_balance_error, 0L)
+
+  // Tampered parent_id link in CutTree (node 3 parent changed from Some(1) to Some(0))
+  let (base, parts) = make_valid_base_plan()
+  let nodes_bad_parent = base.tree.nodes.copy()
+  nodes_bad_parent[3] = { ..nodes_bad_parent[3], parent_id: Some(0), }
+  let v_bp = @panelsaw.validate_plan_against(base.board, base.rules, parts, {
+    ..base,
+    tree: { ..base.tree, nodes: nodes_bad_parent, },
+  })
+  assert_false(v_bp.is_valid)
+  assert_eq(v_bp.issues[0].code, TreeNodeMismatch)
+  assert_eq(v_bp.issues[0].node_id, Some(3))
+
+  // Tampered left/right child link on internal node 1 (swapped children)
+  let nodes_bad_child = base.tree.nodes.copy()
+  nodes_bad_child[1] = {
+    ..nodes_bad_child[1],
+    left_child_id: Some(4),
+    right_child_id: Some(3),
+  }
+  let v_bc = @panelsaw.validate_plan_against(base.board, base.rules, parts, {
+    ..base,
+    tree: { ..base.tree, nodes: nodes_bad_child, },
+  })
+  assert_false(v_bc.is_valid)
+  assert_eq(v_bc.issues[0].code, TreeCutMismatch)
+  assert_eq(v_bc.issues[0].node_id, Some(1))
+
+  // Duplicate node ID in CutTree (push duplicate node 4)
+  let nodes_dup = base.tree.nodes.copy()
+  nodes_dup.push(base.tree.nodes[4])
+  let v_dn = @panelsaw.validate_plan_against(base.board, base.rules, parts, {
+    ..base,
+    tree: { ..base.tree, nodes: nodes_dup, },
+  })
+  assert_false(v_dn.is_valid)
+  assert_eq(v_dn.issues[0].code, DuplicateNodeId)
+  assert_eq(v_dn.issues[0].node_id, Some(4))
+
+  // Invalid stage 0 on first cut
+  let v_s0 = @panelsaw.validate_plan_against(base.board, base.rules, parts, {
+    ..base,
+    cuts: [{ ..base.cuts[0], stage: 0, }, base.cuts[1]],
+  })
+  assert_false(v_s0.is_valid)
+  assert_eq(v_s0.issues[0].code, InvalidStageNumber)
+
+  // Skipped stage (stage 1 -> stage 3 directly in 3-stage mode)
+  let rules3 = { ..base.rules, max_stages: 3, }
+  let v_skip = @panelsaw.validate_plan_against(base.board, rules3, parts, {
+    ..base,
+    rules: rules3,
+    cuts: [base.cuts[0], { ..base.cuts[1], stage: 3, }],
+  })
+  assert_false(v_skip.is_valid)
+  assert_eq(v_skip.issues[0].code, InvalidStageNumber)
+  assert_eq(v_skip.issues[0].step, Some(2))
+}
