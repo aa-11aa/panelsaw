@@ -1,0 +1,355 @@
+#!/usr/bin/env node
+// Persistent zero-dependency real-browser E2E regression suite for PanelSaw Phase 3B / 3B.1.
+// Launches headless Edge/Chrome over CDP (native Node.js WebSocket) against a local HTTP server
+// serving web/dist/, verifying:
+//   1. Atomic JSON import isolation (7 invalid inputs) + mode switching without uncaught TypeErrors
+//   2. Exact Int64 decimal min_area preservation (9007199254740993) & strict invalid-input rejection
+//   3. Recovery width/height/area boundary transitions (396/397/398/400, 198499/198500/198501)
+//   4. Accurate data-driven diagnostics on ORDER-B no_plan_found
+//   5. Zero uncaught runtime/console exceptions
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const distDir = path.join(repoRoot, "web", "dist");
+if (!fs.existsSync(path.join(distDir, "assets", "web_bridge.wasm"))) {
+  console.error("Missing web/dist/assets/web_bridge.wasm. Run `moon build --target wasm --release && node scripts/build_web.mjs` first.");
+  process.exit(1);
+}
+
+let shotsDir = null;
+const sIdx = process.argv.indexOf("--screenshots-dir");
+if (sIdx >= 0 && process.argv[sIdx + 1]) {
+  shotsDir = path.resolve(process.argv[sIdx + 1]);
+  fs.mkdirSync(shotsDir, { recursive: true });
+}
+
+function findBrowser() {
+  const envBin = process.env.PANELSAW_BROWSER;
+  if (envBin && fs.existsSync(envBin)) return envBin;
+  const candidates = process.platform === "win32"
+    ? [
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      ]
+    : process.platform === "darwin"
+      ? [
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ]
+      : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge"];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error("No Chromium/Edge/Chrome executable found. Set PANELSAW_BROWSER=/path/to/browser.");
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".svg": "image/svg+xml; charset=utf-8",
+};
+
+function startStaticServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const full = path.resolve(distDir, rel);
+      if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+        res.writeHead(404);
+        res.end("Not Found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream" });
+      fs.createReadStream(full).pipe(res);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      resolve({ server, port: server.address().port });
+    });
+  });
+}
+
+async function waitForJson(url, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return await r.json();
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for CDP endpoint ${url}`);
+}
+
+class CdpClient {
+  constructor(ws) {
+    this.ws = ws;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.exceptions = [];
+    this.consoleErrors = [];
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method === "Runtime.exceptionThrown") {
+        this.exceptions.push(msg.params.exceptionDetails?.text || JSON.stringify(msg.params));
+      } else if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
+        this.consoleErrors.push(msg.params.args?.map((a) => a.value ?? a.description).join(" "));
+      }
+    });
+  }
+  send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++;
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async evalExpr(expression) {
+    const res = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Eval exception: ${res.exceptionDetails.text}`);
+    }
+    return res.result?.value;
+  }
+  async screenshot(name) {
+    if (!shotsDir) return;
+    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(path.join(shotsDir, `${name}.png`), Buffer.from(data, "base64"));
+  }
+}
+
+const browserBin = findBrowser();
+const { server, port } = await startStaticServer();
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "panelsaw-cdp-"));
+const debugPort = 9222 + Math.floor(Math.random() * 500);
+const proc = spawn(
+  browserBin,
+  [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    `--remote-debugging-port=${debugPort}`,
+    `--user-data-dir=${userDataDir}`,
+    "--window-size=1366,768",
+    `http://127.0.0.1:${port}/`,
+  ],
+  { stdio: "ignore" },
+);
+
+let cdp;
+let passed = 0;
+function check(name, fn) {
+  return Promise.resolve().then(fn).then(() => {
+    passed += 1;
+    console.log(`BROWSER_PASS [${passed}] ${name}`);
+  });
+}
+
+try {
+  const targets = await waitForJson(`http://127.0.0.1:${debugPort}/json/list`);
+  const pageTarget = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  assert.ok(pageTarget, "No CDP page target found");
+
+  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  await new Promise((res, rej) => {
+    ws.addEventListener("open", res, { once: true });
+    ws.addEventListener("error", rej, { once: true });
+  });
+  cdp = new CdpClient(ws);
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1366, height: 768, deviceScaleFactor: 1, mobile: false,
+  });
+
+  // Wait for Wasm engine ready
+  for (let i = 0; i < 60; i += 1) {
+    const txt = await cdp.evalExpr(`document.getElementById("engine-badge")?.textContent || ""`);
+    if (txt.includes("Wasm 就绪")) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+
+  await check("Wasm engine loads in real browser with zero exceptions", async () => {
+    const dbg = await cdp.evalExpr(`window.__PANELSAW_DEBUG__`);
+    assert.equal(dbg.backend, "MoonBit Wasm (linear-memory 1.0)");
+    assert.ok(dbg.wasmBytes > 300000);
+    assert.ok(dbg.callCount >= 1);
+  });
+
+  // === 1. Illegal JSON import isolation & mode switching ===
+  await check("Illegal JSON imports (7 cases) do not pollute Case E state or throw TypeErrors on mode switch", async () => {
+    await cdp.evalExpr(`document.querySelector('[data-mode="compare"]').click()`);
+    const before = await cdp.evalExpr(`({
+      valid: document.getElementById("valid-badge").textContent,
+      best: window.__PANELSAW_DEBUG__.lastResult?.comparison?.best_strategy_id,
+    })`);
+    assert.equal(before.best, "RemnantFirst+VerticalFirst");
+
+    const badPayloads = [
+      { label: "empty batches", text: JSON.stringify({ schema_version: 1, kind: "cross_batch_order", initial_inventory: [], batches: [] }) },
+      { label: "missing order", text: JSON.stringify({ schema_version: 1, kind: "cross_batch_order", initial_inventory: [], batches: [{ added_new_boards: [] }] }) },
+      { label: "empty parts", text: JSON.stringify({ schema_version: 1, kind: "single_board_order", board: { width: 1000, height: 500 }, rules: { kerf: 3, max_stages: 2 }, parts: [] }) },
+      { label: "missing board", text: JSON.stringify({ schema_version: 1, kind: "single_board_order", rules: { kerf: 3, max_stages: 2 }, parts: [{ id: "P1", width: 100, height: 100, allow_rotate: false }] }) },
+      { label: "wrong schema_version", text: JSON.stringify({ schema_version: 2, kind: "single_board_order" }) },
+      { label: "invalid field type", text: JSON.stringify({ schema_version: 1, kind: "single_board_order", board: { width: "abc", height: 500 }, rules: { kerf: 3, max_stages: 2 }, parts: [{ id: "P1", width: 100, height: 100, allow_rotate: false }] }) },
+      { label: "invalid JSON syntax", text: "{ not valid json" },
+    ];
+
+    for (const bp of badPayloads) {
+      await cdp.evalExpr(`(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([${JSON.stringify(bp.text)}], "bad.json", { type: "application/json" }));
+        const inp = document.getElementById("file-import-json");
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change"));
+      })()`);
+      await new Promise((r) => setTimeout(r, 80));
+      const errTxt = await cdp.evalExpr(`document.getElementById("global-error").textContent`);
+      assert.ok(errTxt.includes("本次 JSON 导入失败"), `Expected Chinese error for ${bp.label}, got: ${errTxt}`);
+      assert.ok(errTxt.includes("保留上一份有效方案"), `Expected preservation notice for ${bp.label}`);
+      assert.ok(!errTxt.includes("TypeError"), `Raw TypeError leaked for ${bp.label}`);
+    }
+    await cdp.screenshot("01_illegal_import_preserved");
+
+    // Switch to Case C and through all 4 modes -> zero TypeError!
+    await cdp.evalExpr(`document.getElementById("btn-ds-c").click()`);
+    for (const mode of ["replay", "remnant", "compare", "conflict", "compare"]) {
+      await cdp.evalExpr(`document.querySelector('[data-mode="${mode}"]').click()`);
+    }
+    assert.equal(cdp.exceptions.length, 0, `Uncaught exceptions after illegal import + mode switch: ${cdp.exceptions.join("; ")}`);
+  });
+
+  await check("Re-importing valid single_board, multi_board, and cross_batch orders consecutively succeeds", async () => {
+    for (const [file, expectedMode] of [
+      ["examples/case_a_3stage_order.json", "replay"],
+      ["examples/case_c_compare_order.json", "compare"],
+      ["examples/case_e_cross_batch_compare.json", "compare"],
+    ]) {
+      const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+      await cdp.evalExpr(`(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([${JSON.stringify(text)}], "ok.json", { type: "application/json" }));
+        const inp = document.getElementById("file-import-json");
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change"));
+      })()`);
+      await new Promise((r) => setTimeout(r, 120));
+      const st = await cdp.evalExpr(`({ mode: window.__PANELSAW_DEBUG__.mode, err: document.getElementById("global-error").textContent })`);
+      assert.equal(st.mode, expectedMode);
+      assert.equal(st.err, "");
+    }
+  });
+
+  // === 2. Exact Int64 min_area & invalid numeric rejection (Case B) ===
+  await check("Case B min_area exact Int64 preservation (0..9007199254740993) and strict rejection of overflow/neg/decimal/empty", async () => {
+    await cdp.evalExpr(`document.querySelector('[data-mode="remnant"]').click()`);
+    const runMinArea = async (valStr) => {
+      await cdp.evalExpr(`(() => {
+        document.getElementById("rem-min-w").value = "100";
+        document.getElementById("rem-min-h").value = "100";
+        document.getElementById("rem-min-a").value = ${JSON.stringify(valStr)};
+        document.getElementById("btn-run-remnant").click();
+      })()`);
+      await new Promise((r) => setTimeout(r, 60));
+      return cdp.evalExpr(`({
+        badge: document.getElementById("valid-badge").textContent,
+        globalErr: document.getElementById("global-error").textContent,
+        alert: document.getElementById("canvas-alert").textContent,
+        inputVal: document.getElementById("rem-min-a").value,
+        storedMinArea: window.__PANELSAW_DEBUG__.lastResult?.execution?.ledger?.batches?.[0]?.order?.recovery?.min_area ?? null,
+      })`);
+    };
+
+    for (const v of ["0", "198499", "198500"]) {
+      const r = await runMinArea(v);
+      assert.ok(r.badge.includes("PASS"), `min_area=${v} should PASS, got ${r.badge}`);
+      assert.equal(r.storedMinArea, v);
+    }
+    for (const v of ["198501", "9007199254740991", "9007199254740992", "9007199254740993"]) {
+      const r = await runMinArea(v);
+      assert.ok(r.badge.includes("无可行库存"), `min_area=${v} should report 无可行库存, got ${r.badge}`);
+      assert.equal(r.storedMinArea, v, `min_area=${v} must NOT be rounded!`);
+      assert.equal(r.inputVal, v);
+      assert.ok(r.alert.includes("198500"), `min_area=${v} diagnostic should cite real remnant area 198500`);
+    }
+    for (const v of ["9223372036854775807", "9223372036854775808", "-1", "198500.9", ""]) {
+      const r = await runMinArea(v);
+      assert.equal(r.badge, "输入非法", `invalid min_area='${v}' must set 输入非法, got ${r.badge}`);
+      assert.ok(r.globalErr.includes("参数校验失败"), `invalid min_area='${v}' must show 参数校验失败`);
+    }
+    await cdp.screenshot("02_invalid_numeric_rejected");
+  });
+
+  // === 3. Recovery width & height boundaries + accurate no-feasible-remnant diagnostic ===
+  await check("Case B recovery width boundaries (396/397 PASS, 398/400 accurate diagnostic) and height (500 PASS, 501 diagnostic)", async () => {
+    const runWH = async (w, h) => {
+      await cdp.evalExpr(`(() => {
+        document.getElementById("rem-min-w").value = ${JSON.stringify(String(w))};
+        document.getElementById("rem-min-h").value = ${JSON.stringify(String(h))};
+        document.getElementById("rem-min-a").value = "0";
+        document.getElementById("btn-run-remnant").click();
+      })()`);
+      await new Promise((r) => setTimeout(r, 60));
+      return cdp.evalExpr(`({
+        badge: document.getElementById("valid-badge").textContent,
+        alert: document.getElementById("canvas-alert").textContent,
+        right: document.getElementById("right-body").textContent,
+      })`);
+    };
+
+    for (const w of [396, 397]) {
+      const r = await runWH(w, 100);
+      assert.ok(r.badge.includes("PASS"), `min_width=${w} should PASS`);
+    }
+    for (const w of [398, 400]) {
+      const r = await runWH(w, 100);
+      assert.ok(r.badge.includes("ORDER-B"), `min_width=${w} badge should identify ORDER-B`);
+      assert.ok(r.alert.includes("ORDER-B") && r.alert.includes("no_plan_found"), `min_width=${w} alert must cite ORDER-B no_plan_found`);
+      assert.ok(r.alert.includes(`宽 397 mm < 最小回收宽 ${w} mm`), `min_width=${w} must explain 397 < ${w}`);
+      assert.ok(r.right.includes("InvalidBatchPlanStatus"), `min_width=${w} must show structured error code`);
+      assert.ok(!r.right.includes("跨订单累计面积总账"), `min_width=${w} must NOT claim full ledger passed`);
+    }
+    await cdp.screenshot("03_remnant_400_diagnostic");
+
+    const h500 = await runWH(100, 500);
+    assert.ok(h500.badge.includes("PASS"), "min_height=500 should PASS");
+    const h501 = await runWH(100, 501);
+    assert.ok(h501.alert.includes("高 500 mm < 最小回收高 501 mm"), "min_height=501 must explain 500 < 501");
+
+    // Reset demo restores PASS cleanly
+    await cdp.evalExpr(`document.getElementById("btn-reset-demo").click()`);
+    await new Promise((r) => setTimeout(r, 60));
+    const restored = await cdp.evalExpr(`document.getElementById("valid-badge").textContent`);
+    assert.ok(restored.includes("PASS"), "Reset demo should restore PASS");
+  });
+
+  assert.equal(cdp.exceptions.length, 0, `Uncaught exceptions: ${cdp.exceptions.join("; ")}`);
+  assert.equal(cdp.consoleErrors.length, 0, `Console errors: ${cdp.consoleErrors.join("; ")}`);
+  console.log(`ALL_BROWSER_REGRESSIONS_PASSED=${passed} UNCAUGHT_EXCEPTIONS=0 CONSOLE_ERRORS=0`);
+} finally {
+  if (cdp) try { cdp.ws.close(); } catch (_) {}
+  try { proc.kill(); } catch (_) {}
+  server.close();
+  await new Promise((r) => setTimeout(r, 300));
+  try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); } catch (_) {}
+}

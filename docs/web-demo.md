@@ -32,4 +32,5 @@ moon build --target wasm --release
 node scripts/build_web.mjs
 node scripts/cli_regression.mjs
 node scripts/wasm_cli_parity.mjs
+node scripts/browser_regression.mjs
 ```
