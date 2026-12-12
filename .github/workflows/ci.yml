@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install MoonBit toolchain
+        shell: bash
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain versions
+        shell: bash
+        run: |
+          moon version --all
+          node --version
+          moonc -v | grep -E "1\.0\.0|v1\."
+
+      - name: Format check
+        run: moon fmt --check
+
+      - name: Strict check (JS & Wasm)
+        run: |
+          moon check --target js --deny-warn
+          moon check --target wasm --deny-warn
+
+      - name: Build (JS, Wasm debug, Wasm release)
+        run: |
+          moon build --target js
+          moon build --target wasm
+          moon build --target wasm --release
+
+      - name: Full unit & batch tests (JS & Wasm)
+        run: |
+          moon test --target js
+          moon test --target wasm
+
+      - name: Verify cmd/main JS vs Wasm output parity
+        shell: bash
+        run: |
+          moon run --target js cmd/main > /tmp/panelsaw_js.out
+          moon run --target wasm cmd/main > /tmp/panelsaw_wasm.out
+          diff -u /tmp/panelsaw_js.out /tmp/panelsaw_wasm.out
+
+      - name: Build static web bundle
+        run: node scripts/build_web.mjs
+
+      - name: Run automated CLI regression suite
+        run: node scripts/cli_regression.mjs
+
+      - name: Run Wasm vs CLI parity suite
+        run: node scripts/wasm_cli_parity.mjs
+
+      - name: Run real headless browser regression suite
+        shell: bash
+        run: |
+          BROWSER_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium || command -v microsoft-edge || true)"
+          if [ -z "$BROWSER_BIN" ]; then
+            echo "No Chromium-based browser preinstalled on runner" >&2
+            exit 1
+          fi
+          echo "Using browser: $BROWSER_BIN"
+          PANELSAW_BROWSER="$BROWSER_BIN" node scripts/browser_regression.mjs
+
+      - name: Verify Mooncakes candidate package archive
+        run: |
+          moon package --list
+          moon package
+          ls -lh _build/publish/*.zip

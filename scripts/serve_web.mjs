@@ -17,6 +17,13 @@ const pIdx = process.argv.indexOf("--port");
 if (pIdx >= 0 && process.argv[pIdx + 1]) {
   port = Number(process.argv[pIdx + 1]) || 4173;
 }
+let basePath = "/";
+const bIdx = process.argv.indexOf("--base");
+if (bIdx >= 0 && process.argv[bIdx + 1]) {
+  basePath = process.argv[bIdx + 1];
+  if (!basePath.startsWith("/")) basePath = "/" + basePath;
+  if (!basePath.endsWith("/")) basePath = basePath + "/";
+}
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -30,7 +37,13 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-  const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+  if (!urlPath.startsWith(basePath)) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not Found");
+    return;
+  }
+  const stripped = urlPath.slice(basePath.length);
+  const rel = stripped === "" ? "index.html" : stripped.replace(/^\/+/, "");
   const full = path.resolve(distDir, rel);
   if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -46,5 +59,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`PANELSAW_WEB_READY http://127.0.0.1:${port}/`);
+  console.log(`PANELSAW_WEB_READY http://127.0.0.1:${port}${basePath}`);
 });
