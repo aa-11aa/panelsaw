@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "single_board_plan",
+  "plan": {
+    "board": { "width": 1000, "height": 500 },
+    "rules": {
+      "kerf": 0,
+      "trim_left": 0,
+      "trim_right": 0,
+      "trim_top": 0,
+      "trim_bottom": 0,
+      "max_stages": 2
+    },
+    "strategy": "vertical-first",
+    "status": "complete",
+    "cuts": [
+      { "step": 1, "parent_id": 0, "direction": "vertical", "position": 400, "kerf": 0, "first_child_id": 1, "second_child_id": 2, "stage": 1 },
+      { "step": 2, "parent_id": 1, "direction": "horizontal", "position": 200, "kerf": 0, "first_child_id": 3, "second_child_id": 4, "stage": 2 },
+      { "step": 3, "parent_id": 2, "direction": "vertical", "position": 300, "kerf": 0, "first_child_id": 5, "second_child_id": 6, "stage": 2 }
+    ],
+    "tree": {
+      "root_id": 0,
+      "nodes": [
+        { "id": 0, "parent_id": null, "rect": { "x": 0, "y": 0, "width": 1000, "height": 500 }, "kind": "internal", "cut_step": 1, "part_id": null, "rotated": null, "left_child_id": 1, "right_child_id": 2 },
+        { "id": 1, "parent_id": 0, "rect": { "x": 0, "y": 0, "width": 400, "height": 500 }, "kind": "internal", "cut_step": 2, "part_id": null, "rotated": null, "left_child_id": 3, "right_child_id": 4 },
+        { "id": 2, "parent_id": 0, "rect": { "x": 400, "y": 0, "width": 600, "height": 500 }, "kind": "internal", "cut_step": 3, "part_id": null, "rotated": null, "left_child_id": 5, "right_child_id": 6 },
+        { "id": 3, "parent_id": 1, "rect": { "x": 0, "y": 0, "width": 400, "height": 200 }, "kind": "finished_part", "cut_step": null, "part_id": "P1", "rotated": false, "left_child_id": null, "right_child_id": null },
+        { "id": 4, "parent_id": 1, "rect": { "x": 0, "y": 200, "width": 400, "height": 300 }, "kind": "finished_part", "cut_step": null, "part_id": "P2", "rotated": false, "left_child_id": null, "right_child_id": null },
+        { "id": 5, "parent_id": 2, "rect": { "x": 400, "y": 0, "width": 300, "height": 500 }, "kind": "finished_part", "cut_step": null, "part_id": "P3", "rotated": false, "left_child_id": null, "right_child_id": null },
+        { "id": 6, "parent_id": 2, "rect": { "x": 700, "y": 0, "width": 300, "height": 500 }, "kind": "finished_part", "cut_step": null, "part_id": "P4", "rotated": false, "left_child_id": null, "right_child_id": null }
+      ]
+    },
+    "unplaced_part_ids": [],
+    "stats": {
+      "board_area": "500000",
+      "usable_area": "500000",
+      "trim_loss": "0",
+      "parts_area": "500000",
+      "kerf_loss": "0",
+      "remnant_area": "0",
+      "cut_count": 3,
+      "stages_used": 2,
+      "placed_part_count": 4,
+      "remnant_count": 0
+    }
+  },
+  "validation": null
+}

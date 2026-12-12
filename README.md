@@ -1,6 +1,6 @@
 # PanelSaw
 
-**Staged Guillotine Panel Cutting Planner, Multi-Board Remnant Reuse Engine & Independent Replay Validator** (Phase 1 + Phase 2)
+**Staged Guillotine Panel Cutting Planner, Multi-Board Remnant Reuse Engine, Independent Replay Validator, Protocol v1 & Static SVG/CLI** (Phase 1 + Phase 2 + Phase 3A)
 
 PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under industrial 2-stage and 3-stage guillotine process constraints, multi-board / multi-remnant inventory tracking, and exact integer area conservation.
 
@@ -26,8 +26,16 @@ PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under i
 - Checked overflow-safe `Int64` arithmetic (`checked_add_i64`, `checked_add_many_i64`, `checked_mul_i64`, `checked_util_bps`) across inventory, planner, and validator.
 - Independent cross-batch validator (`validate_batch_transition`, `validate_multi_batch_sequence`) verifying opening/post-addition/closing inventory integrity, every board sub-plan via Phase 1 `validate_plan_against`, stock uniqueness, double consumption, fabricated stock, material/thickness/grain alignment, remnant classification, lineage acyclicity, event logs, closing inventory parity, and exact `0 mm²` single-batch & cumulative multi-batch area conservation.
 
+### Phase 3A (JSON Protocol v1, Step-by-Step Replay, Static SVG & Scriptable CLI)
+- **PanelSaw JSON Protocol v1 (`protocol/`, JS + Wasm)**: Pure-MoonBit strict JSON parser & typed codecs (`schema_version = 1`) with duplicate-key rejection, unknown-field rejection, nesting/size/array limits, exact decimal-string `Int64` encoding (zero `Double` rounding above `2^53 - 1`), and structured JSON-path diagnostics.
+- **Step-by-Step Cut Replay (`replay/`, JS + Wasm)**: Incremental cut-by-cut replay model (`Step 0` + cut deltas + `reconstruct_frame` supporting forward, jump, and backward inspection) with per-step active-panel `0 mm²` area conservation and independent validator parity.
+- **Static SVG Generator (`render/`, JS + Wasm)**: Pure-MoonBit proportional SVG renderer with four-side trim, kerf regions (plus visual hairline guides when narrow), finished parts, classified reusable remnants & hatched scrap, numbered stage-tagged cut lines, XML escaping, zero scripts/external assets, and prominent `INVALID / 校验失败` diagnostics on invalid plans.
+- **Scriptable CLI (`cmd/panelsaw/`, JS + Node.js)**: Thin `extern "js"` file/CLI/exit-code adapter wrapping the pure-MoonBit engine (`check`, `plan`, `validate`, `compare`, `svg`, `replay`, `batch`), with strict `stdout`/`stderr` separation, `--force` overwrite protection, same-path protection, and deterministic exit codes (`0` / `1` / `2`).
+- **Examples & Docs (`examples/`, `docs/`)**: Public synthetic judge demonstration inputs (Cases A–D), [Protocol v1 specification](docs/protocol-v1.md), and [CLI & Examples guide](docs/cli-and-examples.md).
+
 ## Module Layout
 
+### Core Engine (JS + Wasm)
 - `model.mbt`: Phase 1 domain types, safe bounds, structured validation codes, and formatting helpers.
 - `geometry.mbt`: Exact `Int64` area arithmetic, half-open rectangle predicates, four-side trim calculation, and input validation.
 - `cut_tree.mbt`: Read-only `CutTree` query helpers and plan summary formatting.
@@ -35,11 +43,19 @@ PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under i
 - `validator.mbt`: Independent single-board cut-by-cut replay validator (`validate_plan_against`, `validate_plan`).
 - `inventory_model.mbt`: Phase 2 domain types (grain, stock items, recovery rules, batch orders, strategies, events, stats, cross-batch validation codes).
 - `inventory.mbt`: Overflow-safe `checked_add_i64`, `classify_remnant`, grain/trim rules, in-memory `Inventory`, lineage tracing, and atomic validated commit.
-- `multi_planner.mbt`: Multi-board / multi-remnant planner (`plan_batch`) and deterministic strategy comparator (`compare_strategies`).
+- `multi_planner.mbt`: Multi-board / multi-remnant planner (`plan_batch`, `plan_batch_with_additions`) and deterministic strategy comparator (`compare_strategies`, `compare_strategies_with_additions`).
 - `batch_validator.mbt`: Independent cross-batch & multi-batch ledger validator (`validate_batch_transition`, `validate_multi_batch_sequence`).
 - `panelsaw.mbt`: Top-level library facade (`plan_and_validate`).
-- `panelsaw_test.mbt`, `validator_test.mbt`, `batch_test.mbt`, `phase2_cases_test.mbt`, `phase2_batch_test.mbt`: Complete unit, counterexample, lineage, and batch verification suites.
-- `cmd/main/main.mbt`: Minimal runnable demonstration executable for Phase 1 & Phase 2.
+- `panelsaw_test.mbt`, `validator_test.mbt`, `batch_test.mbt`, `phase2_cases_test.mbt`, `phase2_batch_test.mbt`: Phase 1 & Phase 2 unit, counterexample, lineage, and 120-scenario / 720-run batch suites.
+- `cmd/main/main.mbt`: Minimal runnable demonstration executable for Phase 1 & Phase 2 (JS + Wasm).
+
+### Phase 3A Packages & Assets
+- `replay/` (JS + Wasm): `replay.mbt`, `replay_test.mbt` — incremental step-by-step cut replay data & frame reconstructor.
+- `protocol/` (JS + Wasm): `json_strict.mbt`, `codec.mbt`, `protocol_test.mbt` — PanelSaw JSON Protocol v1 strict parser & exact `Int64` codecs.
+- `render/` (JS + Wasm): `svg.mbt`, `svg_test.mbt`, `perturbation_test.mbt` — static SVG generator, XML safety checks, and real-engine perturbation tests.
+- `cmd/panelsaw/` (`supported_targets = "js"`): `platform_js.mbt`, `main.mbt` — Node.js CLI entry point.
+- `examples/`: Synthetic demo JSON inputs for Cases A, B, C, and D.
+- `docs/`: `protocol-v1.md` and `cli-and-examples.md`.
 
 ## Verification Commands (`moonc v1.0.0-rc2+`)
 
@@ -54,6 +70,7 @@ moon test --target wasm
 moon fmt --check
 moon run --target js cmd/main
 moon run --target wasm cmd/main
+moon run --target js cmd/panelsaw -- --help
 ```
 
 ## License

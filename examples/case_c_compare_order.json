@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "kind": "multi_board_order",
+  "opening_inventory": [
+    {
+      "id": "NEW-1200",
+      "kind": "new_board",
+      "origin_board_id": "NEW-1200",
+      "source_batch_id": "INITIAL",
+      "width": 1200,
+      "height": 600,
+      "material": "MDF",
+      "thickness": 18
+    },
+    {
+      "id": "NEW-1000",
+      "kind": "new_board",
+      "origin_board_id": "NEW-1000",
+      "source_batch_id": "INITIAL",
+      "width": 1000,
+      "height": 500,
+      "material": "MDF",
+      "thickness": 18
+    },
+    {
+      "id": "REM-600",
+      "kind": "reusable_remnant",
+      "origin_board_id": "HIST-1",
+      "source_batch_id": "PREV-1",
+      "source_node_id": 2,
+      "parent_stock_id": "HIST-1",
+      "width": 600,
+      "height": 400,
+      "material": "MDF",
+      "thickness": 18
+    },
+    {
+      "id": "REM-397",
+      "kind": "reusable_remnant",
+      "origin_board_id": "HIST-2",
+      "source_batch_id": "PREV-2",
+      "source_node_id": 2,
+      "parent_stock_id": "HIST-2",
+      "width": 397,
+      "height": 500,
+      "material": "MDF",
+      "thickness": 18
+    }
+  ],
+  "added_new_boards": [],
+  "order": {
+    "batch_id": "CMP-DEMO",
+    "parts": [
+      { "id": "C1", "width": 520, "height": 380, "allow_rotate": true, "material": "MDF", "thickness": 18 },
+      { "id": "C2", "width": 300, "height": 450, "allow_rotate": false, "material": "MDF", "thickness": 18 },
+      { "id": "C3", "width": 400, "height": 300, "allow_rotate": true, "material": "MDF", "thickness": 18 },
+      { "id": "C4", "width": 350, "height": 250, "allow_rotate": true, "material": "MDF", "thickness": 18 }
+    ],
+    "rules": { "kerf": 3, "max_stages": 3 },
+    "remnant_trim": { "mode": "no_retrim" },
+    "recovery": {
+      "min_width": 120,
+      "min_height": 120,
+      "min_area": "20000",
+      "allow_swap_dimensions": false
+    }
+  }
+}

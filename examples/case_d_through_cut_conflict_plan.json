@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "single_board_plan",
+  "plan": {
+    "board": { "width": 1000, "height": 500 },
+    "rules": {
+      "kerf": 0,
+      "trim_left": 0,
+      "trim_right": 0,
+      "trim_top": 0,
+      "trim_bottom": 0,
+      "max_stages": 2
+    },
+    "strategy": "vertical-first",
+    "status": "complete",
+    "cuts": [
+      { "step": 1, "parent_id": 0, "direction": "vertical", "position": 400, "kerf": 0, "first_child_id": 1, "second_child_id": 2, "stage": 1 },
+      { "step": 2, "parent_id": 1, "direction": "vertical", "position": 450, "kerf": 0, "first_child_id": 3, "second_child_id": 4, "stage": 1 }
+    ],
+    "tree": {
+      "root_id": 0,
+      "nodes": [
+        { "id": 0, "parent_id": null, "rect": { "x": 0, "y": 0, "width": 1000, "height": 500 }, "kind": "internal", "cut_step": 1, "part_id": null, "rotated": null, "left_child_id": 1, "right_child_id": 2 },
+        { "id": 1, "parent_id": 0, "rect": { "x": 0, "y": 0, "width": 400, "height": 500 }, "kind": "internal", "cut_step": 2, "part_id": null, "rotated": null, "left_child_id": 3, "right_child_id": 4 },
+        { "id": 2, "parent_id": 0, "rect": { "x": 400, "y": 0, "width": 600, "height": 500 }, "kind": "remnant", "cut_step": null, "part_id": null, "rotated": null, "left_child_id": null, "right_child_id": null }
+      ]
+    },
+    "unplaced_part_ids": [],
+    "stats": {
+      "board_area": "500000",
+      "usable_area": "500000",
+      "trim_loss": "0",
+      "parts_area": "0",
+      "kerf_loss": "0",
+      "remnant_area": "500000",
+      "cut_count": 2,
+      "stages_used": 1,
+      "placed_part_count": 0,
+      "remnant_count": 1
+    }
+  },
+  "validation": null
+}

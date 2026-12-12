@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "single_board_order",
+  "board": { "width": 1000, "height": 600 },
+  "rules": {
+    "kerf": 3,
+    "trim_left": 0,
+    "trim_right": 0,
+    "trim_top": 0,
+    "trim_bottom": 0,
+    "max_stages": 3
+  },
+  "parts": [
+    { "id": "P1", "width": 600, "height": 300, "allow_rotate": false },
+    { "id": "P2", "width": 400, "height": 290, "allow_rotate": false },
+    { "id": "P3", "width": 390, "height": 590, "allow_rotate": false }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "multi_board_order",
+  "opening_inventory": [
+    {
+      "id": "B1",
+      "kind": "new_board",
+      "origin_board_id": "B1",
+      "source_batch_id": "INITIAL",
+      "width": 1000,
+      "height": 500,
+      "material": "OAK",
+      "thickness": 18
+    }
+  ],
+  "added_new_boards": [],
+  "order": {
+    "batch_id": "ORDER-A",
+    "parts": [
+      {
+        "id": "A1",
+        "width": 600,
+        "height": 500,
+        "allow_rotate": false,
+        "material": "OAK",
+        "thickness": 18
+      }
+    ],
+    "rules": { "kerf": 3, "max_stages": 2 },
+    "remnant_trim": { "mode": "no_retrim" },
+    "recovery": {
+      "min_width": 100,
+      "min_height": 100,
+      "min_area": "0",
+      "allow_swap_dimensions": false
+    }
+  }
+}
