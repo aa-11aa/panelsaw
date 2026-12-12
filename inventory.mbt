@@ -267,13 +267,33 @@ pub fn encode_tuple_key(parts : Array[String]) -> String {
 }
 
 ///|
-/// Check whether a string is empty or consists solely of whitespace characters.
+/// Check whether a Unicode scalar value has the Unicode `White_Space` property
+/// (PropList.txt: U+0009..U+000D, U+0020, U+0085, U+00A0, U+1680,
+/// U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000).
+fn is_unicode_whitespace(c : Char) -> Bool {
+  let cp = c.to_int()
+  (cp >= 0x0009 && cp <= 0x000D) ||
+  cp == 0x0020 ||
+  cp == 0x0085 ||
+  cp == 0x00A0 ||
+  cp == 0x1680 ||
+  (cp >= 0x2000 && cp <= 0x200A) ||
+  cp == 0x2028 ||
+  cp == 0x2029 ||
+  cp == 0x202F ||
+  cp == 0x205F ||
+  cp == 0x3000
+}
+
+///|
+/// Check whether a string is empty or consists solely of Unicode `White_Space` characters.
+/// Never trims or modifies valid identifiers.
 fn is_blank(s : String) -> Bool {
   if s.length() == 0 {
     return true
   }
   for c in s {
-    if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+    if !is_unicode_whitespace(c) {
       return false
     }
   }

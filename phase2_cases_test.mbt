@@ -1651,3 +1651,163 @@ test "phase2.2 gap 3: collision-free nested source keys and length-prefixed busi
   let sig2 = @panelsaw.scenario_business_signature(inv_s2, [ord_s])
   assert_true(sig1 != sig2)
 }
+
+///|
+test "phase2.2 unicode whitespace: reject full-width, NBSP, ASCII, and mixed blanks while preserving valid names" {
+  let ws_ascii = "   "
+  let ws_ideographic = "\u{3000}" // U+3000 Chinese full-width space
+  let ws_nbsp = "\u{00A0}" // U+00A0 No-break space
+  let ws_mixed = " \t\u{00A0}\u{3000}\u{2003}\r\n"
+
+  let inv = @panelsaw.Inventory::new()
+  let base_p : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_board("P-WS", 1000, 500, "OAK", 18),
+    status: Consumed,
+  }
+  let base_r = @panelsaw.StockItem::new_remnant(
+    "R-WS", base_p, "B0", 2, 300, 500,
+  )
+
+  // 1. Reject pure Unicode whitespace in source_batch_id (ASCII, U+3000, U+00A0, mixed)
+  for bad_batch in [ws_ascii, ws_ideographic, ws_nbsp, ws_mixed] {
+    let r_bad : @panelsaw.StockItem = {
+      ..base_r,
+      id: "R-BAD-B",
+      source_batch_id: bad_batch,
+    }
+    match inv.add_remnant(r_bad) {
+      Err(iss) => assert_eq(iss.code, InvalidSourceBatch)
+      Ok(_) => assert_true(false)
+    }
+  }
+
+  // 2. Reject Unicode whitespace in stock id, origin_board_id, parent_stock_id, material
+  match
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board(ws_ideographic, 1000, 500, "OAK", 18),
+    ) {
+    Err(iss) => assert_eq(iss.code, InvalidStockItem)
+    Ok(_) => assert_true(false)
+  }
+  match
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B-NBSP-MAT", 1000, 500, ws_nbsp, 18),
+    ) {
+    Err(iss) => assert_eq(iss.code, InvalidStockItem)
+    Ok(_) => assert_true(false)
+  }
+  let r_bad_parent : @panelsaw.StockItem = {
+    ..base_r,
+    id: "R-BAD-P",
+    parent_stock_id: Some(ws_mixed),
+  }
+  match inv.add_remnant(r_bad_parent) {
+    Err(iss) => assert_eq(iss.code, LineageParentMismatch)
+    Ok(_) => assert_true(false)
+  }
+  let r_bad_origin : @panelsaw.StockItem = {
+    ..base_r,
+    id: "R-BAD-O",
+    origin_board_id: ws_ideographic,
+  }
+  match inv.add_remnant(r_bad_origin) {
+    Err(iss) => assert_eq(iss.code, InvalidStockItem)
+    Ok(_) => assert_true(false)
+  }
+
+  // 3. Reject Unicode whitespace in BatchOrder (batch_id, part.id, material) and Phase 1 Part.id
+  let bad_ord_batch : @panelsaw.BatchOrder = {
+    batch_id: ws_ideographic,
+    parts: [
+      {
+        part: { id: "P1", width: 200, height: 200, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  assert_eq(
+    @panelsaw.validate_batch_order(bad_ord_batch)[0].code,
+    InvalidBatchInput,
+  )
+
+  let bad_ord_part : @panelsaw.BatchOrder = {
+    ..bad_ord_batch,
+    batch_id: "ORD-1",
+    parts: [
+      {
+        ..bad_ord_batch.parts[0],
+        part: { ..bad_ord_batch.parts[0].part, id: ws_nbsp, },
+      },
+    ],
+  }
+  assert_eq(
+    @panelsaw.validate_batch_order(bad_ord_part)[0].code,
+    InvalidBatchInput,
+  )
+
+  let bad_ord_mat : @panelsaw.BatchOrder = {
+    ..bad_ord_batch,
+    batch_id: "ORD-1",
+    parts: [{ ..bad_ord_batch.parts[0], material: ws_mixed, }],
+  }
+  assert_eq(
+    @panelsaw.validate_batch_order(bad_ord_mat)[0].code,
+    InvalidBatchInput,
+  )
+
+  let p1_ws = @panelsaw.validate_parts([
+    { id: ws_ideographic, width: 200, height: 200, allow_rotate: false, },
+  ])
+  assert_eq(p1_ws[0].code, EmptyPartId)
+
+  // 4. Preserve valid Chinese, English, and names with internal/surrounding spaces verbatim (no trimming!)
+  let cn_board_id = "原板 2026\u{3000}甲"
+  let cn_mat = "橡木 实木"
+  let cn_batch = "批次 01"
+  let cn_part_id = " 门板 A "
+  let ok_inv = @panelsaw.Inventory::new()
+  let ok_board = @panelsaw.StockItem::new_board(
+    cn_board_id,
+    1000,
+    500,
+    cn_mat,
+    18,
+    source_batch_id=cn_batch,
+  )
+  assert_true(ok_inv.add_new_board(ok_board) is Ok(_))
+  // Exact identifier preserved without trimming or mutation
+  assert_eq(ok_inv.get(cn_board_id).unwrap().id, cn_board_id)
+  assert_eq(ok_inv.get(cn_board_id).unwrap().material, cn_mat)
+  assert_eq(ok_inv.get(cn_board_id).unwrap().source_batch_id, cn_batch)
+
+  let ok_order : @panelsaw.BatchOrder = {
+    batch_id: cn_batch,
+    parts: [
+      {
+        part: { id: cn_part_id, width: 600, height: 500, allow_rotate: false, },
+        material: cn_mat,
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (ok_plan, ok_close) = @panelsaw.plan_batch(
+    ok_inv,
+    ok_order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(ok_plan.status, Complete)
+  assert_eq(ok_plan.assignments[0].assigned_part_ids[0], cn_part_id)
+  let ok_val = ok_inv.commit_batch([], ok_order, ok_plan, ok_close)
+  assert_true(ok_val.is_valid)
+  assert_eq(ok_val.area_balance_error, 0L)
+}

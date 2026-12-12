@@ -262,13 +262,13 @@ pub fn validate_parts(parts : Array[Part]) -> Array[ValidationIssue] {
   }
   let seen : Map[String, Bool] = Map([])
   for part in parts {
-    if part.id.length() == 0 {
+    if is_blank(part.id) {
       issues.push(
         make_issue(
           EmptyPartId,
-          "non-empty part id",
-          "\"\"",
-          "Part ID must not be empty.",
+          "non-blank part id",
+          "\"\{part.id}\"",
+          "Part ID must not be empty or Unicode whitespace-only.",
           part_id=Some(part.id),
         ),
       )

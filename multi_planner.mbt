@@ -3,13 +3,13 @@
 pub fn validate_batch_order(order : BatchOrder) -> Array[BatchValidationIssue] {
   let issues : Array[BatchValidationIssue] = []
   let bid = Some(order.batch_id)
-  if order.batch_id.length() == 0 {
+  if is_blank(order.batch_id) {
     issues.push(
       make_batch_issue(
         InvalidBatchInput,
-        "non-empty batch_id",
-        "\"\"",
-        "Batch order batch_id must not be empty.",
+        "non-blank batch_id",
+        "\"\{order.batch_id}\"",
+        "Batch order batch_id must not be empty or Unicode whitespace-only.",
         batch_id=bid,
       ),
     )
@@ -102,13 +102,13 @@ pub fn validate_batch_order(order : BatchOrder) -> Array[BatchValidationIssue] {
   }
   let seen : Map[String, Bool] = Map([])
   for op in order.parts {
-    if op.part.id.length() == 0 {
+    if is_blank(op.part.id) {
       issues.push(
         make_batch_issue(
           InvalidBatchInput,
-          "non-empty part id",
-          "\"\"",
-          "Order part ID must not be empty.",
+          "non-blank part id",
+          "\"\{op.part.id}\"",
+          "Order part ID must not be empty or Unicode whitespace-only.",
           batch_id=bid,
           part_id=Some(op.part.id),
         ),
@@ -151,13 +151,13 @@ pub fn validate_batch_order(order : BatchOrder) -> Array[BatchValidationIssue] {
         ),
       )
     }
-    if op.material.length() == 0 {
+    if is_blank(op.material) {
       issues.push(
         make_batch_issue(
           InvalidBatchInput,
-          "non-empty material",
-          "\"\"",
-          "Order part material must not be empty.",
+          "non-blank material",
+          "\"\{op.material}\"",
+          "Order part material must not be empty or Unicode whitespace-only.",
           batch_id=bid,
           part_id=Some(op.part.id),
         ),
