@@ -343,6 +343,83 @@ try {
     assert.ok(restored.includes("PASS"), "Reset demo should restore PASS");
   });
 
+  // === 4. Raw-byte strict UTF-8 & BOM file import parity with CLI ===
+  await check("Raw-byte file import rejects 0xFF/truncated/bad-cont/overlong/BOM without calling engine, and preserves valid U+FFFD & Chinese", async () => {
+    await cdp.evalExpr(`document.querySelector('[data-mode="replay"]').click()`);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const baseBytes = fs.readFileSync(path.join(repoRoot, "examples/case_a_3stage_order.json"));
+    const marker = Buffer.from('"P1"', "utf8");
+    const mIdx = baseBytes.indexOf(marker);
+    assert.ok(mIdx > 0);
+    const makePatchedBytes = (replacementBytes) =>
+      Array.from(
+        Buffer.concat([
+          baseBytes.subarray(0, mIdx + 1),
+          Buffer.from(replacementBytes),
+          baseBytes.subarray(mIdx + 3),
+        ]),
+      );
+
+    const uploadRawBytes = async (byteArr) => {
+      await cdp.evalExpr(`(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array(${JSON.stringify(byteArr)})], "raw.json", { type: "application/json" }));
+        const inp = document.getElementById("file-import-json");
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change"));
+      })()`);
+      await new Promise((r) => setTimeout(r, 100));
+      return cdp.evalExpr(`({
+        err: document.getElementById("global-error").textContent,
+        badge: document.getElementById("valid-badge").textContent,
+        calls: window.__PANELSAW_DEBUG__.callCount,
+        firstPartId: window.__PANELSAW_DEBUG__.lastResult?.plan?.plan?.cut_tree?.nodes?.find?.((n) => n.kind === "finished_part")?.part_id ?? null,
+        rawJson: JSON.stringify(window.__PANELSAW_DEBUG__.lastResult ?? {}),
+      })`);
+    };
+
+    const callsBefore = await cdp.evalExpr(`window.__PANELSAW_DEBUG__.callCount`);
+    const badByteCases = [
+      { label: "0xFF", code: "INVALID_UTF8", bytes: makePatchedBytes([0x50, 0xff]) },
+      { label: "truncated multi-byte E4 B8", code: "INVALID_UTF8", bytes: makePatchedBytes([0x50, 0xe4, 0xb8]) },
+      { label: "invalid continuation C3 28", code: "INVALID_UTF8", bytes: makePatchedBytes([0x50, 0xc3, 0x28]) },
+      { label: "overlong C0 AF", code: "INVALID_UTF8", bytes: makePatchedBytes([0x50, 0xc0, 0xaf]) },
+      { label: "UTF-8 BOM EF BB BF", code: "UTF8_BOM_NOT_ALLOWED", bytes: [0xef, 0xbb, 0xbf, ...Array.from(baseBytes)] },
+    ];
+    for (const tc of badByteCases) {
+      const r = await uploadRawBytes(tc.bytes);
+      assert.ok(r.err.includes(tc.code), `Expected ${tc.code} for ${tc.label}, got: ${r.err}`);
+      assert.ok(r.err.includes("保留上一份有效方案"), `Expected preservation notice for ${tc.label}`);
+      assert.equal(r.calls, callsBefore, `Engine must NOT be called for invalid raw bytes (${tc.label})`);
+    }
+
+    // Switch across all 4 modes after encoding failures -> zero exceptions
+    for (const mode of ["remnant", "compare", "conflict", "replay"]) {
+      await cdp.evalExpr(`document.querySelector('[data-mode="${mode}"]').click()`);
+    }
+    assert.equal(cdp.exceptions.length, 0);
+
+    // Valid UTF-8 encoded U+FFFD (EF BF BD) must succeed and be preserved verbatim
+    const callsPreFffd = await cdp.evalExpr(`window.__PANELSAW_DEBUG__.callCount`);
+    const rFffd = await uploadRawBytes(makePatchedBytes([0x50, 0xef, 0xbf, 0xbd]));
+    assert.equal(rFffd.err, "");
+    assert.ok(rFffd.badge.includes("PASS"));
+    assert.ok(rFffd.calls > callsPreFffd);
+    assert.ok(rFffd.rawJson.includes("P\\uFFFD") || rFffd.rawJson.includes("P\uFFFD"));
+
+    // Valid UTF-8 Chinese part ID must succeed and be preserved verbatim
+    const rZh = await uploadRawBytes(makePatchedBytes(Buffer.from("门板-甲1", "utf8")));
+    assert.equal(rZh.err, "");
+    assert.ok(rZh.badge.includes("PASS"));
+    assert.ok(rZh.rawJson.includes("门板-甲1"));
+
+    // Re-import clean original Case A
+    const rOk = await uploadRawBytes(Array.from(baseBytes));
+    assert.equal(rOk.err, "");
+    assert.ok(rOk.badge.includes("PASS"));
+  });
+
   assert.equal(cdp.exceptions.length, 0, `Uncaught exceptions: ${cdp.exceptions.join("; ")}`);
   assert.equal(cdp.consoleErrors.length, 0, `Console errors: ${cdp.consoleErrors.join("; ")}`);
   console.log(`ALL_BROWSER_REGRESSIONS_PASSED=${passed} UNCAUGHT_EXCEPTIONS=0 CONSOLE_ERRORS=0`);

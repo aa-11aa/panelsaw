@@ -1668,14 +1668,56 @@ function importOrderJsonText(rawText) {
   return failImport(`不支持导入的文档类型 "${String(obj.kind ?? "缺失")}"（仅支持 single_board_order / multi_board_order / cross_batch_order）`);
 }
 
-  // Local JSON import (100% browser-local, never uploaded)
+const MAX_IMPORT_BYTES = 4_194_304;
+
+function decodeStrictUtf8Bytes(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  if (bytes.byteLength > MAX_IMPORT_BYTES) {
+    return {
+      ok: false,
+      code: "FILE_TOO_LARGE",
+      message: `文件体积 (${bytes.byteLength} 字节) 超过协议上限 ${MAX_IMPORT_BYTES} 字节 (4 MiB)`,
+    };
+  }
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  ) {
+    return {
+      ok: false,
+      code: "UTF8_BOM_NOT_ALLOWED",
+      message: "不允许包含前导 UTF-8 BOM (EF BB BF)，与 CLI 协议保持一致",
+    };
+  }
+  try {
+    const dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    return { ok: true, text: dec.decode(bytes) };
+  } catch (_) {
+    return {
+      ok: false,
+      code: "INVALID_UTF8",
+      message: "文件包含非法 UTF-8 字节序列（禁止静默替换为 U+FFFD）",
+    };
+  }
+}
+
+  // Local JSON import (100% browser-local raw bytes, strict UTF-8 & BOM check, never uploaded)
   dom.fileImport.addEventListener("change", async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!file) return;
     try {
-      const text = await file.text();
-      importOrderJsonText(text);
+      const buf = await file.arrayBuffer();
+      const decoded = decodeStrictUtf8Bytes(buf);
+      if (!decoded.ok) {
+        showGlobalError(
+          `本次 JSON 导入失败 (${decoded.code})：${decoded.message}。当前工作台仍保留上一份有效方案（未被覆盖，下载与校验状态均对应上一份有效方案）。`,
+        );
+        return;
+      }
+      importOrderJsonText(decoded.text);
     } catch (_) {
       showGlobalError("本地文件读取失败，请确认文件可读后重试。当前仍保留上一份有效方案。");
     }
