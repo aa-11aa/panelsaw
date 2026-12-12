@@ -16,6 +16,17 @@ fn DemoRng::next_int(self : DemoRng, bound : Int32) -> Int32 {
 }
 
 ///|
+fn must_admit(res : Result[Unit, @panelsaw.BatchValidationIssue]) -> Unit {
+  match res {
+    Ok(_) => ()
+    Err(iss) =>
+      abort(
+        "Unexpected inventory admission failure: \{@debug.to_string(iss.code)} - \{iss.message}",
+      )
+  }
+}
+
+///|
 fn print_validation(label : String, res : @panelsaw.ValidationResult) -> Unit {
   println(
     "[\{label}] valid=\{res.is_valid}, area_balance_error=\{res.area_balance_error} mm^2, issues=\{res.issues.length()}",
@@ -343,7 +354,7 @@ fn main {
   // Phase 2 Case 1: Cross-order remnant reuse
   println("--- Phase 2 Case 1: Cross-Order Remnant Reuse ---")
   let p2_inv1 = @panelsaw.Inventory::new()
-  ignore(
+  must_admit(
     p2_inv1.add_new_board(
       @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
     ),
@@ -480,12 +491,12 @@ fn main {
     "--- Phase 2 Case 4: Strategy Difference (NewStockFirst vs RemnantFirst) ---",
   )
   let inv4 = @panelsaw.Inventory::new()
-  ignore(
+  must_admit(
     inv4.add_new_board(
       @panelsaw.StockItem::new_board("B-NEW", 1000, 500, "MDF", 18),
     ),
   )
-  ignore(
+  must_admit(
     inv4.add_remnant({
       id: "R-EXIST",
       kind: ReusableRemnant,
@@ -538,7 +549,7 @@ fn main {
   // Phase 2 Case 5: Continuous 3-batch lineage flow
   println("--- Phase 2 Case 5: Continuous 3-Batch Lineage Flow ---")
   let inv5 = @panelsaw.Inventory::new()
-  ignore(
+  must_admit(
     inv5.add_new_board(
       @panelsaw.StockItem::new_board("B-ROOT", 1200, 600, "BIRCH", 15),
     ),
@@ -626,11 +637,101 @@ fn main {
   }
   println("")
 
-  // Phase 2 Batch Comparison: 120 scenarios x 2 batches x 3 stock strategies = 720 runs
+  // Phase 2.1 Case 6: New board additions flow (empty opening + 1000x500 added -> 2-batch reuse)
+  println(
+    "--- Phase 2.1: New Board Additions Benchmark (plan_batch_with_additions) ---",
+  )
+  let add_inv = @panelsaw.Inventory::new()
+  let add_init = add_inv.clone()
+  let added_b1 : Array[@panelsaw.StockItem] = [
+    @panelsaw.StockItem::new_board("B-ADD-1", 1000, 500, "OAK", 18),
+  ]
+  let add_o1 : @panelsaw.BatchOrder = {
+    batch_id: "ADD-B1",
+    parts: [
+      {
+        part: { id: "A1", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: p2_rules,
+    remnant_trim: NoRetrim,
+    recovery: p2_rec,
+  }
+  let (add_p1, add_c1) = @panelsaw.plan_batch_with_additions(
+    add_inv,
+    added_b1,
+    add_o1,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let add_v1 = add_inv.commit_batch(added_b1, add_o1, add_p1, add_c1)
+  println(
+    "ADD-B1: opening=\{add_p1.stats.opening_available_area}, added=\{add_p1.stats.added_new_board_area}, parts=\{add_p1.stats.delivered_parts_area}, kerf=\{add_p1.stats.kerf_loss}, closing=\{add_p1.stats.closing_available_area}, valid=\{add_v1.is_valid}, err=\{add_v1.area_balance_error}",
+  )
+  let add_o2 : @panelsaw.BatchOrder = {
+    batch_id: "ADD-B2",
+    parts: [
+      {
+        part: { id: "A2", width: 300, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: p2_rules,
+    remnant_trim: NoRetrim,
+    recovery: p2_rec,
+  }
+  let (add_p2, add_c2) = @panelsaw.plan_batch_with_additions(
+    add_inv,
+    [],
+    add_o2,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let add_v2 = add_inv.commit_batch([], add_o2, add_p2, add_c2)
+  let add_seq = @panelsaw.validate_multi_batch_sequence(add_init, [
+    {
+      added_new_boards: added_b1,
+      order: add_o1,
+      plan: add_p1,
+      closing_inventory: add_c1,
+    },
+    {
+      added_new_boards: [],
+      order: add_o2,
+      plan: add_p2,
+      closing_inventory: add_c2,
+    },
+  ])
+  println(
+    "ADD-B2: opening=\{add_p2.stats.opening_available_area}, added=\{add_p2.stats.added_new_board_area}, parts=\{add_p2.stats.delivered_parts_area}, kerf=\{add_p2.stats.kerf_loss}, scrap=\{add_p2.stats.scrap_area}, closing=\{add_p2.stats.closing_available_area}, valid=\{add_v2.is_valid}, seq_valid=\{add_seq.is_valid}, seq_err=\{add_seq.area_balance_error}",
+  )
+  println("")
+
+  // Phase 2.1 Case 7: Parent-child double-counting counterexample
+  println("--- Phase 2.1: Inventory Integrity Double-Counting Rejection ---")
+  let dbl_parent = @panelsaw.StockItem::new_board("P-DBL", 1000, 500, "OAK", 18)
+  let dbl_child = @panelsaw.StockItem::new_remnant(
+    "R-DBL", dbl_parent, "B0", 2, 397, 500,
+  )
+  let dbl_errs = @panelsaw.validate_inventory_integrity({
+    items: [dbl_parent, dbl_child],
+  })
+  println(
+    "Double-counted inventory rejected: issues=\{dbl_errs.length()}, code=\{@debug.to_string(dbl_errs[0].code)}, stock=\{@debug.to_string(dbl_errs[0].stock_id)}",
+  )
+  println("")
+
+  // Phase 2 Batch Comparison: 120 business-distinct scenarios x 2 batches x 3 stock strategies = 720 runs
   println(
     "--- Phase 2 Batch Comparison (120 scenarios x 2 batches x 3 strategies = 720 runs) ---",
   )
   let rng2 : DemoRng = { state: 20261212L, }
+  let seen_sigs : Map[String, Bool] = Map([])
   let strat_list : Array[@panelsaw.StockSelectionStrategy] = [
     NewStockFirst,
     RemnantFirst,
@@ -645,8 +746,10 @@ fn main {
   let rem_a : Array[Int64] = [0L, 0L, 0L]
   let scr_a : Array[Int64] = [0L, 0L, 0L]
   let krf_a : Array[Int64] = [0L, 0L, 0L]
+  let cuts_a : Array[Int32] = [0, 0, 0]
   let rep_f : Array[Int32] = [0, 0, 0]
   let are_f : Array[Int32] = [0, 0, 0]
+  let mut setup_err = 0
 
   let mut rem_gt_new = 0
   let mut new_gt_rem = 0
@@ -677,17 +780,19 @@ fn main {
     for bi = 0; bi < n_boards; bi = bi + 1 {
       let bw = 900 + rng2.next_int(900)
       let bh = 600 + rng2.next_int(600)
-      ignore(
+      match
         init_inv.add_new_board(
           @panelsaw.StockItem::new_board("S\{sc}-B\{bi}", bw, bh, mat, thick),
-        ),
-      )
+        ) {
+        Ok(_) => ()
+        Err(_) => setup_err = setup_err + 1
+      }
     }
     let n_rems = 1 + rng2.next_int(2)
     for ri = 0; ri < n_rems; ri = ri + 1 {
       let rw = 300 + rng2.next_int(550)
       let rh = 300 + rng2.next_int(450)
-      ignore(
+      match
         init_inv.add_remnant({
           id: "S\{sc}-R0-\{ri}",
           kind: ReusableRemnant,
@@ -702,8 +807,10 @@ fn main {
           grain: NoGrain,
           status: Available,
           is_trimmed: true,
-        }),
-      )
+        }) {
+        Ok(_) => ()
+        Err(_) => setup_err = setup_err + 1
+      }
     }
     let orders : Array[@panelsaw.BatchOrder] = []
     for b_idx = 0; b_idx < 2; b_idx = b_idx + 1 {
@@ -748,14 +855,14 @@ fn main {
       })
     }
 
-    let sc_deliv : Array[Int32] = [0, 0, 0]
-    let sc_newa : Array[Int64] = [0L, 0L, 0L]
-    let sc_scr : Array[Int64] = [0L, 0L, 0L]
+    seen_sigs[@panelsaw.scenario_business_signature(init_inv, orders)] = true
+    let sc_scores : Array[@panelsaw.BusinessScore] = []
 
     for si = 0; si < 3; si = si + 1 {
       let s_strat = strat_list[si]
       let work_inv = init_inv.clone()
       let seq_recs : Array[@panelsaw.BatchRecord] = []
+      let mut agg = @panelsaw.BusinessScore::zero()
       for order in orders {
         runs[si] = runs[si] + 1
         let (plan, closing) = @panelsaw.plan_batch(
@@ -789,9 +896,10 @@ fn main {
             rem_a[si] = rem_a[si] + plan.stats.consumed_remnant_area
             scr_a[si] = scr_a[si] + plan.stats.scrap_area
             krf_a[si] = krf_a[si] + plan.stats.kerf_loss
-            sc_deliv[si] = sc_deliv[si] + plan.stats.delivered_part_count
-            sc_newa[si] = sc_newa[si] + plan.stats.consumed_new_board_area
-            sc_scr[si] = sc_scr[si] + plan.stats.scrap_area
+            cuts_a[si] = cuts_a[si] + plan.stats.total_cuts
+            agg = agg
+              .add(@panelsaw.BusinessScore::from_stats(plan.stats))
+              .unwrap()
           }
           NoPlanFound => nopl[si] = nopl[si] + 1
           InvalidInput => rep_f[si] = rep_f[si] + 1
@@ -806,20 +914,12 @@ fn main {
           are_f[si] = are_f[si] + 1
         }
       }
+      sc_scores.push(agg)
     }
 
-    let cmp_sc = fn(i : Int32, j : Int32) -> Int32 {
-      if sc_deliv[i] != sc_deliv[j] {
-        sc_deliv[j].compare(sc_deliv[i])
-      } else if sc_newa[i] != sc_newa[j] {
-        sc_newa[i].compare(sc_newa[j])
-      } else {
-        sc_scr[i].compare(sc_scr[j])
-      }
-    }
-    let c01 = cmp_sc(0, 1)
-    let c12 = cmp_sc(1, 2)
-    let c02 = cmp_sc(0, 2)
+    let c01 = @panelsaw.compare_business_scores(sc_scores[0], sc_scores[1])
+    let c12 = @panelsaw.compare_business_scores(sc_scores[1], sc_scores[2])
+    let c02 = @panelsaw.compare_business_scores(sc_scores[0], sc_scores[2])
     if c01 > 0 {
       rem_gt_new = rem_gt_new + 1
     } else if c01 < 0 {
@@ -846,12 +946,15 @@ fn main {
     }
   }
 
+  println(
+    "  Distinct business signatures (ID-free): \{seen_sigs.length()} | Setup errors: \{setup_err}",
+  )
   for si = 0; si < 3; si = si + 1 {
     println(
-      "  \{@panelsaw.format_stock_strategy(strat_list[si])}: runs=\{runs[si]}, Complete=\{comp[si]}, Partial=\{part[si]}, NoPlanFound=\{nopl[si]}, new_board_area=\{new_a[si]}, rem_reuse_cnt=\{rem_c[si]}, rem_reuse_area=\{rem_a[si]}, scrap_area=\{scr_a[si]}, kerf_loss=\{krf_a[si]}, replay_failed=\{rep_f[si]}, area_failed=\{are_f[si]}",
+      "  \{@panelsaw.format_stock_strategy(strat_list[si])}: runs=\{runs[si]}, Complete=\{comp[si]}, Partial=\{part[si]}, NoPlanFound=\{nopl[si]}, new_board_area=\{new_a[si]}, rem_reuse_cnt=\{rem_c[si]}, rem_reuse_area=\{rem_a[si]}, scrap_area=\{scr_a[si]}, kerf_loss=\{krf_a[si]}, total_cuts=\{cuts_a[si]}, replay_failed=\{rep_f[si]}, area_failed=\{are_f[si]}",
     )
   }
   println(
-    "  Pairwise (120 scenarios): RemnantFirst>NewStockFirst=\{rem_gt_new}, NewStockFirst>RemnantFirst=\{new_gt_rem}, Tie=\{rem_eq_new} | BestFit>RemnantFirst=\{best_gt_rem}, RemnantFirst>BestFit=\{rem_gt_best}, Tie=\{best_eq_rem} | BestFit>NewStockFirst=\{best_gt_new}, NewStockFirst>BestFit=\{new_gt_best}, Tie=\{best_eq_new} | All3Tie=\{all_tie}",
+    "  Unified BusinessScore Pairwise (120 scenarios): RemnantFirst>NewStockFirst=\{rem_gt_new}, NewStockFirst>RemnantFirst=\{new_gt_rem}, Tie=\{rem_eq_new} | BestFit>RemnantFirst=\{best_gt_rem}, RemnantFirst>BestFit=\{rem_gt_best}, Tie=\{best_eq_rem} | BestFit>NewStockFirst=\{best_gt_new}, NewStockFirst>BestFit=\{new_gt_best}, Tie=\{best_eq_new} | All3Tie=\{all_tie}",
   )
 }
