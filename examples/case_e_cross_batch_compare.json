@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "kind": "cross_batch_order",
+  "initial_inventory": {
+    "items": [
+      {
+        "id": "B-NEW-1",
+        "kind": "new_board",
+        "width": 1000,
+        "height": 500,
+        "material": "OAK",
+        "thickness": 18,
+        "grain": "none",
+        "status": "available",
+        "origin_board_id": "B-NEW-1",
+        "parent_stock_id": null,
+        "source_batch_id": null,
+        "source_node_id": null
+      },
+      {
+        "id": "B-NEW-2",
+        "kind": "new_board",
+        "width": 1000,
+        "height": 500,
+        "material": "OAK",
+        "thickness": 18,
+        "grain": "none",
+        "status": "available",
+        "origin_board_id": "B-NEW-2",
+        "parent_stock_id": null,
+        "source_batch_id": null,
+        "source_node_id": null
+      }
+    ]
+  },
+  "batches": [
+    {
+      "added_new_boards": [],
+      "order": {
+        "batch_id": "XB-1",
+        "parts": [
+          {
+            "id": "P1",
+            "width": 600,
+            "height": 500,
+            "allow_rotate": false,
+            "material": "OAK",
+            "thickness": 18,
+            "grain": "none"
+          }
+        ],
+        "rules": {
+          "kerf": 3,
+          "trim_left": 0,
+          "trim_right": 0,
+          "trim_top": 0,
+          "trim_bottom": 0,
+          "max_stages": 2
+        },
+        "remnant_trim": { "mode": "no_retrim" },
+        "recovery": {
+          "min_width": 100,
+          "min_height": 100,
+          "min_area": "0",
+          "allow_dimension_swap": false
+        }
+      }
+    },
+    {
+      "added_new_boards": [],
+      "order": {
+        "batch_id": "XB-2",
+        "parts": [
+          {
+            "id": "P2",
+            "width": 300,
+            "height": 500,
+            "allow_rotate": false,
+            "material": "OAK",
+            "thickness": 18,
+            "grain": "none"
+          }
+        ],
+        "rules": {
+          "kerf": 3,
+          "trim_left": 0,
+          "trim_right": 0,
+          "trim_top": 0,
+          "trim_bottom": 0,
+          "max_stages": 2
+        },
+        "remnant_trim": { "mode": "no_retrim" },
+        "recovery": {
+          "min_width": 100,
+          "min_height": 100,
+          "min_area": "0",
+          "allow_dimension_swap": false
+        }
+      }
+    }
+  ]
+}

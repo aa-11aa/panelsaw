@@ -2957,6 +2957,7 @@ pub fn encode_single_validation_report(
 pub fn encode_batch_validation_report(
   target_kind : String,
   res : @panelsaw.BatchValidationResult,
+  validation_scope~ : String = "external_authoritative_order",
 ) -> JsonVal {
   let scope = if res.is_valid {
     "plan_valid"
@@ -2967,9 +2968,569 @@ pub fn encode_batch_validation_report(
     ("schema_version", encode_i32(SCHEMA_VERSION)),
     ("kind", JString("validation_report")),
     ("target_kind", JString(target_kind)),
+    ("validation_scope", JString(validation_scope)),
     ("is_valid", JBool(res.is_valid)),
     ("conclusion_scope", JString(scope)),
     ("result", encode_batch_validation_result(res)),
+  ])
+}
+
+///|
+fn make_ext_issue(
+  code : @panelsaw.BatchValidationCode,
+  batch_id : String?,
+  stock_id : String?,
+  expected : String,
+  actual : String,
+  message : String,
+) -> @panelsaw.BatchValidationIssue {
+  {
+    code,
+    batch_id,
+    stock_id,
+    board_id: None,
+    part_id: None,
+    step: None,
+    node_id: None,
+    expected,
+    actual,
+    message,
+  }
+}
+
+///|
+/// Independently validate a cross-batch ledger against an external authoritative
+/// `CrossBatchOrderDoc`. Never invokes the planner.
+/// Verifies initial inventory, batch count/order/IDs, added new boards, parts,
+/// rotation flags, material/thickness/grain, cut rules, recovery rules, and
+/// remnant retrim rules, then replays the ledger against the external order via
+/// `@panelsaw.validate_multi_batch_sequence`.
+pub fn validate_ledger_against_order(
+  order_doc : CrossBatchOrderDoc,
+  ledger_init : @panelsaw.Inventory,
+  ledger_batches : Array[@panelsaw.BatchRecord],
+) -> @panelsaw.BatchValidationResult {
+  let issues : Array[@panelsaw.BatchValidationIssue] = []
+
+  // 1. Verify initial inventory matches external authoritative order
+  if order_doc.initial_inventory.items.length() != ledger_init.items.length() {
+    issues.push(
+      make_ext_issue(
+        StockStateMismatch,
+        None,
+        None,
+        "initial_inventory count = \{order_doc.initial_inventory.items.length()}",
+        "ledger initial_inventory count = \{ledger_init.items.length()}",
+        "Ledger initial inventory count does not match external order.",
+      ),
+    )
+  } else {
+    for i = 0; i < order_doc.initial_inventory.items.length(); i = i + 1 {
+      let exp = order_doc.initial_inventory.items[i]
+      let act = ledger_init.items[i]
+      if exp != act {
+        issues.push(
+          make_ext_issue(
+            StockStateMismatch,
+            None,
+            Some(exp.id),
+            "stock[\{i}] id=\{exp.id} \{exp.width}x\{exp.height} \{exp.material} \{exp.thickness}mm",
+            "stock[\{i}] id=\{act.id} \{act.width}x\{act.height} \{act.material} \{act.thickness}mm",
+            "Ledger initial inventory item does not match external authoritative order.",
+          ),
+        )
+      }
+    }
+  }
+
+  // 2. Verify batch count, sequence order, batch IDs, added boards, rules, recovery, parts
+  if order_doc.batches.length() != ledger_batches.length() {
+    issues.push(
+      make_ext_issue(
+        InvalidBatchInput,
+        None,
+        None,
+        "batch count = \{order_doc.batches.length()}",
+        "ledger batch count = \{ledger_batches.length()}",
+        "Ledger batch count does not match external authoritative order.",
+      ),
+    )
+  }
+  let pair_len = if order_doc.batches.length() < ledger_batches.length() {
+    order_doc.batches.length()
+  } else {
+    ledger_batches.length()
+  }
+  let auth_recs : Array[@panelsaw.BatchRecord] = []
+  for i = 0; i < pair_len; i = i + 1 {
+    let eb = order_doc.batches[i]
+    let lb = ledger_batches[i]
+    let bid = eb.order.batch_id
+    if eb.order.batch_id != lb.order.batch_id {
+      issues.push(
+        make_ext_issue(
+          InvalidBatchInput,
+          Some(bid),
+          None,
+          "batch[\{i}] id = \{eb.order.batch_id}",
+          "ledger batch[\{i}] id = \{lb.order.batch_id}",
+          "Ledger batch ID or sequence order does not match external order.",
+        ),
+      )
+    }
+    if eb.added_new_boards != lb.added_new_boards {
+      issues.push(
+        make_ext_issue(
+          StockStateMismatch,
+          Some(bid),
+          None,
+          "added_new_boards count = \{eb.added_new_boards.length()}",
+          "ledger added_new_boards count = \{lb.added_new_boards.length()}",
+          "Ledger added_new_boards does not match external order.",
+        ),
+      )
+    }
+    if eb.order.rules != lb.order.rules {
+      issues.push(
+        make_ext_issue(
+          EffectiveRulesMismatch,
+          Some(bid),
+          None,
+          "kerf=\{eb.order.rules.kerf} trim=(\{eb.order.rules.trim_left},\{eb.order.rules.trim_right},\{eb.order.rules.trim_top},\{eb.order.rules.trim_bottom}) max_stages=\{eb.order.rules.max_stages}",
+          "kerf=\{lb.order.rules.kerf} trim=(\{lb.order.rules.trim_left},\{lb.order.rules.trim_right},\{lb.order.rules.trim_top},\{lb.order.rules.trim_bottom}) max_stages=\{lb.order.rules.max_stages}",
+          "Ledger cut rules do not match external order.",
+        ),
+      )
+    }
+    if eb.order.remnant_trim != lb.order.remnant_trim {
+      issues.push(
+        make_ext_issue(
+          EffectiveRulesMismatch,
+          Some(bid),
+          None,
+          "external remnant_trim",
+          "ledger remnant_trim mismatch",
+          "Ledger remnant_trim policy does not match external order.",
+        ),
+      )
+    }
+    if eb.order.recovery != lb.order.recovery {
+      issues.push(
+        make_ext_issue(
+          InvalidRecoveryRules,
+          Some(bid),
+          None,
+          "min_w=\{eb.order.recovery.min_width} min_h=\{eb.order.recovery.min_height} min_area=\{eb.order.recovery.min_area} swap=\{eb.order.recovery.allow_swap_dimensions}",
+          "min_w=\{lb.order.recovery.min_width} min_h=\{lb.order.recovery.min_height} min_area=\{lb.order.recovery.min_area} swap=\{lb.order.recovery.allow_swap_dimensions}",
+          "Ledger recovery rules do not match external order.",
+        ),
+      )
+    }
+    if eb.order.parts != lb.order.parts {
+      issues.push(
+        make_ext_issue(
+          InvalidBatchInput,
+          Some(bid),
+          None,
+          "external parts count=\{eb.order.parts.length()}",
+          "ledger parts count=\{lb.order.parts.length()} (mismatch in id/size/rotation/material/thickness/grain)",
+          "Ledger batch parts do not match external authoritative order.",
+        ),
+      )
+    }
+    // Always replay using the external authoritative order and added_new_boards
+    auth_recs.push({
+      added_new_boards: eb.added_new_boards,
+      order: eb.order,
+      plan: lb.plan,
+      closing_inventory: lb.closing_inventory,
+    })
+  }
+
+  // 3. Independent replay against external authoritative initial_inventory & orders
+  let replay_res = @panelsaw.validate_multi_batch_sequence(
+    order_doc.initial_inventory,
+    auth_recs,
+  )
+  for iss in replay_res.issues {
+    issues.push(iss)
+  }
+  {
+    is_valid: issues.length() == 0 && replay_res.is_valid,
+    issues,
+    recomputed_stats: if issues.length() == 0 {
+      replay_res.recomputed_stats
+    } else {
+      None
+    },
+    area_balance_error: replay_res.area_balance_error,
+  }
+}
+
+///|
+/// Per-batch summary inside a cross-batch strategy comparison entry.
+pub(all) struct CrossBatchStepMetric {
+  batch_id : String
+  status : @panelsaw.PlanStatus
+  delivered_part_count : Int32
+  unplaced_part_count : Int32
+  consumed_new_board_count : Int32
+  consumed_new_board_area : Int64
+  consumed_remnant_count : Int32
+  consumed_remnant_area : Int64
+  delivered_parts_area : Int64
+  kerf_loss : Int64
+  trim_loss : Int64
+  scrap_area : Int64
+  recovered_remnant_area : Int64
+  total_cuts : Int32
+  single_batch_utilization_bps : Int64?
+}
+
+///|
+/// Cumulative cross-batch strategy comparison row.
+pub(all) struct CrossBatchStrategyRow {
+  rank : Int32
+  strategy_id : String
+  stock_strategy : @panelsaw.StockSelectionStrategy
+  cut_strategy : @panelsaw.PlanStrategy
+  delivered_part_count : Int32
+  unplaced_part_count : Int32
+  consumed_new_board_count : Int32
+  consumed_new_board_area : Int64
+  delivered_parts_area : Int64
+  consumed_remnant_count : Int32
+  consumed_remnant_area : Int64
+  processed_material_area : Int64
+  external_input_material_area : Int64
+  cross_batch_utilization_bps : Int64?
+  kerf_loss : Int64
+  trim_loss : Int64
+  scrap_area : Int64
+  total_cuts : Int32
+  is_valid : Bool
+  area_balance_error : Int64
+  batches : Array[CrossBatchStepMetric]
+}
+
+///|
+/// Full cross-batch multi-strategy comparison result.
+pub(all) struct CrossBatchComparisonResult {
+  batch_count : Int32
+  best_strategy_id : String?
+  rows : Array[CrossBatchStrategyRow]
+}
+
+///|
+fn strategy_label(
+  ss : @panelsaw.StockSelectionStrategy,
+  cs : @panelsaw.PlanStrategy,
+) -> String {
+  let s_str = match ss {
+    NewStockFirst => "NewStockFirst"
+    RemnantFirst => "RemnantFirst"
+    BestFit => "BestFit"
+  }
+  let c_str = match cs {
+    VerticalFirst => "VerticalFirst"
+    HorizontalFirst => "HorizontalFirst"
+  }
+  "\{s_str}+\{c_str}"
+}
+
+///|
+/// Independently run NewStockFirst, RemnantFirst, and BestFit on identical
+/// clones of `doc.initial_inventory` across the full multi-batch sequence.
+/// Intermediate recycled remnants are NEVER double-counted in
+/// `external_input_material_area` when computing `cross_batch_utilization`.
+pub fn compare_cross_batch_strategies(
+  doc : CrossBatchOrderDoc,
+  cut_strategy : @panelsaw.PlanStrategy,
+) -> CrossBatchComparisonResult {
+  let stock_strategies : Array[@panelsaw.StockSelectionStrategy] = [
+    NewStockFirst,
+    RemnantFirst,
+    BestFit,
+  ]
+
+  // Build authoritative set of external stock IDs (initial available + all batch added new boards)
+  let external_ids : Map[String, Int64] = Map([])
+  for item in doc.initial_inventory.items {
+    if item.status == Available {
+      external_ids[item.id] = @panelsaw.stock_area(item)
+    }
+  }
+  for b in doc.batches {
+    for nb in b.added_new_boards {
+      external_ids[nb.id] = @panelsaw.stock_area(nb)
+    }
+  }
+
+  let unsorted : Array[CrossBatchStrategyRow] = []
+  let scores : Array[@panelsaw.BusinessScore] = []
+
+  for ss in stock_strategies {
+    // Strictly isolated clone for each strategy
+    let working = doc.initial_inventory.clone()
+    let recs : Array[@panelsaw.BatchRecord] = []
+    let step_metrics : Array[CrossBatchStepMetric] = []
+
+    let mut tot_delivered_cnt = 0
+    let mut tot_unplaced_cnt = 0
+    let mut tot_new_cnt = 0
+    let mut tot_new_area = 0L
+    let mut tot_rem_cnt = 0
+    let mut tot_rem_area = 0L
+    let mut tot_parts_area = 0L
+    let mut tot_kerf = 0L
+    let mut tot_trim = 0L
+    let mut tot_scrap = 0L
+    let mut tot_cuts = 0
+    let mut ext_input_area = 0L
+    let consumed_ext_seen : Map[String, Bool] = Map([])
+
+    for b in doc.batches {
+      let (plan, closing) = @panelsaw.plan_batch_with_additions(
+        working,
+        b.added_new_boards,
+        b.order,
+        ss,
+        cut_strategy,
+      )
+      let st = plan.stats
+      tot_delivered_cnt = tot_delivered_cnt + st.delivered_part_count
+      tot_unplaced_cnt = tot_unplaced_cnt + st.unplaced_part_count
+      tot_new_cnt = tot_new_cnt + st.consumed_new_board_count
+      tot_new_area = tot_new_area + st.consumed_new_board_area
+      tot_rem_cnt = tot_rem_cnt + st.consumed_remnant_count
+      tot_rem_area = tot_rem_area + st.consumed_remnant_area
+      tot_parts_area = tot_parts_area + st.delivered_parts_area
+      tot_kerf = tot_kerf + st.kerf_loss
+      tot_trim = tot_trim + st.trim_loss
+      tot_scrap = tot_scrap + st.scrap_area
+      tot_cuts = tot_cuts + st.total_cuts
+
+      for asgn in plan.assignments {
+        match external_ids.get(asgn.stock_id) {
+          Some(area) =>
+            if !consumed_ext_seen.contains(asgn.stock_id) {
+              consumed_ext_seen[asgn.stock_id] = true
+              ext_input_area = ext_input_area + area
+            }
+          None => ()
+        }
+      }
+
+      let batch_proc = st.consumed_new_board_area + st.consumed_remnant_area
+      step_metrics.push({
+        batch_id: b.order.batch_id,
+        status: plan.status,
+        delivered_part_count: st.delivered_part_count,
+        unplaced_part_count: st.unplaced_part_count,
+        consumed_new_board_count: st.consumed_new_board_count,
+        consumed_new_board_area: st.consumed_new_board_area,
+        consumed_remnant_count: st.consumed_remnant_count,
+        consumed_remnant_area: st.consumed_remnant_area,
+        delivered_parts_area: st.delivered_parts_area,
+        kerf_loss: st.kerf_loss,
+        trim_loss: st.trim_loss,
+        scrap_area: st.scrap_area,
+        recovered_remnant_area: st.recovered_remnant_area,
+        total_cuts: st.total_cuts,
+        single_batch_utilization_bps: @panelsaw.checked_util_bps(
+          st.delivered_parts_area,
+          batch_proc,
+        ),
+      })
+
+      let commit_res = working.commit_batch(
+        b.added_new_boards,
+        b.order,
+        plan,
+        closing,
+      )
+      recs.push({
+        added_new_boards: b.added_new_boards,
+        order: b.order,
+        plan,
+        closing_inventory: closing,
+      })
+      if !commit_res.is_valid {
+        break
+      }
+    }
+
+    let seq_val = @panelsaw.validate_multi_batch_sequence(
+      doc.initial_inventory,
+      recs,
+    )
+    let sid = strategy_label(ss, cut_strategy)
+    let proc_area = tot_new_area + tot_rem_area
+    unsorted.push({
+      rank: 0,
+      strategy_id: sid,
+      stock_strategy: ss,
+      cut_strategy,
+      delivered_part_count: tot_delivered_cnt,
+      unplaced_part_count: tot_unplaced_cnt,
+      consumed_new_board_count: tot_new_cnt,
+      consumed_new_board_area: tot_new_area,
+      delivered_parts_area: tot_parts_area,
+      consumed_remnant_count: tot_rem_cnt,
+      consumed_remnant_area: tot_rem_area,
+      processed_material_area: proc_area,
+      external_input_material_area: ext_input_area,
+      cross_batch_utilization_bps: @panelsaw.checked_util_bps(
+        tot_parts_area, ext_input_area,
+      ),
+      kerf_loss: tot_kerf,
+      trim_loss: tot_trim,
+      scrap_area: tot_scrap,
+      total_cuts: tot_cuts,
+      is_valid: seq_val.is_valid,
+      area_balance_error: seq_val.area_balance_error,
+      batches: step_metrics,
+    })
+    scores.push({
+      delivered_part_count: tot_delivered_cnt,
+      consumed_new_board_area: tot_new_area,
+      scrap_area: tot_scrap,
+      kerf_loss: tot_kerf,
+      total_cuts: tot_cuts,
+    })
+  }
+
+  // Deterministic ranking using accepted BusinessScore + valid-first + strategy_id tie-break
+  let order : Array[Int32] = []
+  for i = 0; i < unsorted.length(); i = i + 1 {
+    order.push(i)
+  }
+  for i = 0; i < order.length(); i = i + 1 {
+    let mut best = i
+    for j = i + 1; j < order.length(); j = j + 1 {
+      let a = order[best]
+      let b = order[j]
+      let ra = unsorted[a]
+      let rb = unsorted[b]
+      let better = if rb.is_valid && !ra.is_valid {
+        true
+      } else if !rb.is_valid && ra.is_valid {
+        false
+      } else {
+        let cmp_s = @panelsaw.compare_business_scores(scores[b], scores[a])
+        if cmp_s < 0 {
+          true
+        } else if cmp_s > 0 {
+          false
+        } else {
+          rb.strategy_id < ra.strategy_id
+        }
+      }
+      if better {
+        best = j
+      }
+    }
+    if best != i {
+      let tmp = order[i]
+      order[i] = order[best]
+      order[best] = tmp
+    }
+  }
+
+  let ranked : Array[CrossBatchStrategyRow] = []
+  for r = 0; r < order.length(); r = r + 1 {
+    let row = unsorted[order[r]]
+    ranked.push({ ..row, rank: r + 1, })
+  }
+  let best_id : String? = if ranked.length() > 0 && ranked[0].is_valid {
+    Some(ranked[0].strategy_id)
+  } else {
+    None
+  }
+  {
+    batch_count: doc.batches.length(),
+    best_strategy_id: best_id,
+    rows: ranked,
+  }
+}
+
+///|
+/// Encode a CrossBatchComparisonResult (`kind = "cross_batch_strategy_comparison"`).
+pub fn encode_cross_batch_strategy_comparison(
+  cmp : CrossBatchComparisonResult,
+) -> JsonVal {
+  let rows_json = cmp.rows.map(fn(r) {
+    let b_json = r.batches.map(fn(bm) {
+      JObject([
+        ("batch_id", JString(bm.batch_id)),
+        ("status", encode_plan_status(bm.status)),
+        ("delivered_part_count", encode_i32(bm.delivered_part_count)),
+        ("unplaced_part_count", encode_i32(bm.unplaced_part_count)),
+        ("consumed_new_board_count", encode_i32(bm.consumed_new_board_count)),
+        (
+          "consumed_new_board_area",
+          encode_i64_string(bm.consumed_new_board_area),
+        ),
+        ("consumed_remnant_count", encode_i32(bm.consumed_remnant_count)),
+        ("consumed_remnant_area", encode_i64_string(bm.consumed_remnant_area)),
+        ("delivered_parts_area", encode_i64_string(bm.delivered_parts_area)),
+        ("kerf_loss", encode_i64_string(bm.kerf_loss)),
+        ("trim_loss", encode_i64_string(bm.trim_loss)),
+        ("scrap_area", encode_i64_string(bm.scrap_area)),
+        ("recovered_remnant_area", encode_i64_string(bm.recovered_remnant_area)),
+        ("total_cuts", encode_i32(bm.total_cuts)),
+        (
+          "single_batch_utilization",
+          encode_opt_ratio_bps(bm.single_batch_utilization_bps),
+        ),
+      ])
+    })
+    JObject([
+      ("rank", encode_i32(r.rank)),
+      ("strategy_id", JString(r.strategy_id)),
+      ("stock_strategy", encode_stock_strategy(r.stock_strategy)),
+      ("cut_strategy", encode_plan_strategy(r.cut_strategy)),
+      ("delivered_part_count", encode_i32(r.delivered_part_count)),
+      ("unplaced_part_count", encode_i32(r.unplaced_part_count)),
+      ("consumed_new_board_count", encode_i32(r.consumed_new_board_count)),
+      ("consumed_new_board_area", encode_i64_string(r.consumed_new_board_area)),
+      ("delivered_parts_area", encode_i64_string(r.delivered_parts_area)),
+      ("consumed_remnant_count", encode_i32(r.consumed_remnant_count)),
+      ("consumed_remnant_area", encode_i64_string(r.consumed_remnant_area)),
+      ("processed_material_area", encode_i64_string(r.processed_material_area)),
+      (
+        "external_input_material_area",
+        encode_i64_string(r.external_input_material_area),
+      ),
+      (
+        "cross_batch_utilization",
+        encode_opt_ratio_bps(r.cross_batch_utilization_bps),
+      ),
+      ("kerf_loss", encode_i64_string(r.kerf_loss)),
+      ("trim_loss", encode_i64_string(r.trim_loss)),
+      ("scrap_area", encode_i64_string(r.scrap_area)),
+      ("total_cuts", encode_i32(r.total_cuts)),
+      ("is_valid", JBool(r.is_valid)),
+      ("area_balance_error", encode_i64_string(r.area_balance_error)),
+      ("batches", JArray(b_json)),
+    ])
+  })
+  let best_id : JsonVal = match cmp.best_strategy_id {
+    Some(s) => JString(s)
+    None => JNull
+  }
+  JObject([
+    ("schema_version", encode_i32(SCHEMA_VERSION)),
+    ("kind", JString("cross_batch_strategy_comparison")),
+    ("batch_count", encode_i32(cmp.batch_count)),
+    ("best_strategy_id", best_id),
+    (
+      "ranking_rule",
+      JString(
+        "BusinessScore(delivered desc, new_board_area asc, scrap asc, kerf asc, cuts asc, strategy_id asc)",
+      ),
+    ),
+    ("strategies", JArray(rows_json)),
   ])
 }
 

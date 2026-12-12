@@ -15,10 +15,10 @@ fn cli_help_text() -> String {
     #|  check              Pre-check an order JSON file (single_board_order, multi_board_order, cross_batch_order)
     #|  plan               Generate a cutting plan and independent validation from an order JSON
     #|  validate           Independently validate an external plan JSON against an external order JSON
-    #|  compare            Run deterministic multi-strategy comparison on a multi_board_order JSON
+    #|  compare            Run deterministic 3-strategy comparison on a multi_board_order or cross_batch_order JSON
     #|  svg                Export a verified standalone SVG layout (or INVALID diagnostic SVG)
     #|  replay             Export step-by-step cut replay JSON for web/stepper playback
-    #|  batch              Execute or independently validate a cross-batch order / ledger JSON
+    #|  batch              Execute a cross_batch_order, or validate a ledger (--plan alone = internal; --input + --plan = external authoritative)
     #|
     #|Options:
     #|  --input <path>                Input order or batch JSON file
@@ -46,12 +46,39 @@ fn cli_help_text() -> String {
 }
 
 ///|
+fn collect_input_paths(opts : CliOpts) -> Array[String] {
+  let paths : Array[String] = []
+  match opts.input {
+    Some(p) => paths.push(p)
+    None => ()
+  }
+  match opts.plan {
+    Some(p) => paths.push(p)
+    None => ()
+  }
+  paths
+}
+
+///|
 fn read_text_safe(path : String) -> Result[String, String] {
   let raw = js_read_file_text(path)
   if raw.has_prefix("OK:") {
     Ok(raw.unsafe_substring(start=3, end=raw.length()))
   } else if raw.has_prefix("ERR:") {
-    Err(raw.unsafe_substring(start=4, end=raw.length()))
+    let code = raw.unsafe_substring(start=4, end=raw.length())
+    match code {
+      "INVALID_UTF8" =>
+        Err(
+          "INVALID_UTF8: input file contains invalid UTF-8 byte sequence (no silent replacement allowed)",
+        )
+      "UTF8_BOM_NOT_ALLOWED" =>
+        Err(
+          "UTF8_BOM_NOT_ALLOWED: UTF-8 BOM (EF BB BF) is not allowed in PanelSaw JSON input",
+        )
+      "FILE_TOO_LARGE" =>
+        Err("FILE_TOO_LARGE: input file exceeds 4194304 raw bytes limit")
+      other => Err(other)
+    }
   } else {
     Err("IO_ERROR")
   }
@@ -224,7 +251,7 @@ fn run_check(opts : CliOpts) -> Unit {
           match
             write_output_safe(
               opts.output,
-              [in_path],
+              collect_input_paths(opts),
               opts.force,
               @protocol.stringify_json(report),
             ) {
@@ -257,7 +284,7 @@ fn run_check(opts : CliOpts) -> Unit {
           match
             write_output_safe(
               opts.output,
-              [in_path],
+              collect_input_paths(opts),
               opts.force,
               @protocol.stringify_json(report),
             ) {
@@ -292,7 +319,7 @@ fn run_check(opts : CliOpts) -> Unit {
           match
             write_output_safe(
               opts.output,
-              [in_path],
+              collect_input_paths(opts),
               opts.force,
               @protocol.stringify_json(report),
             ) {
@@ -347,7 +374,12 @@ fn run_plan(opts : CliOpts) -> Unit {
             @protocol.encode_single_board_plan(plan, validation=Some(val)),
           )
           match
-            write_output_safe(opts.output, [in_path], opts.force, out_json) {
+            write_output_safe(
+              opts.output,
+              collect_input_paths(opts),
+              opts.force,
+              out_json,
+            ) {
             Ok(_) => {
               let code = if plan.status == Complete && val.is_valid {
                 0
@@ -386,7 +418,12 @@ fn run_plan(opts : CliOpts) -> Unit {
             ),
           )
           match
-            write_output_safe(opts.output, [in_path], opts.force, out_json) {
+            write_output_safe(
+              opts.output,
+              collect_input_paths(opts),
+              opts.force,
+              out_json,
+            ) {
             Ok(_) => {
               let code = if plan.status == Complete && val.is_valid {
                 0
@@ -472,7 +509,7 @@ fn run_validate(opts : CliOpts) -> Unit {
       match
         write_output_safe(
           opts.output,
-          [in_path, plan_path],
+          collect_input_paths(opts),
           opts.force,
           out_json,
         ) {
@@ -508,7 +545,7 @@ fn run_validate(opts : CliOpts) -> Unit {
       match
         write_output_safe(
           opts.output,
-          [in_path, plan_path],
+          collect_input_paths(opts),
           opts.force,
           out_json,
         ) {
@@ -529,7 +566,10 @@ fn run_compare(opts : CliOpts) -> Unit {
   let in_path = match opts.input {
     Some(p) => p
     None => {
-      fail_stderr("compare requires --input <multi_board_order.json>", 1)
+      fail_stderr(
+        "compare requires --input <multi_board_order.json | cross_batch_order.json>",
+        1,
+      )
       return
     }
   }
@@ -540,35 +580,75 @@ fn run_compare(opts : CliOpts) -> Unit {
       return
     }
   }
-  let doc = match @protocol.decode_multi_board_order(src) {
-    Ok(d) => d
+  let kind = match @protocol.inspect_document_kind(src) {
+    Ok(k) => k
     Err(e) => {
       fail_proto(e)
       return
     }
   }
-  let cmp = @lib.compare_strategies_with_additions(
-    doc.opening_inventory,
-    doc.added_new_boards,
-    doc.order,
-    strategy_pairs=[
-      (NewStockFirst, opts.cut_strategy),
-      (RemnantFirst, opts.cut_strategy),
-      (BestFit, opts.cut_strategy),
-    ],
-  )
-  let out_json = @protocol.stringify_json(
-    @protocol.encode_strategy_comparison(doc.opening_inventory, cmp),
-  )
-  match write_output_safe(opts.output, [in_path], opts.force, out_json) {
-    Ok(_) =>
-      js_set_exit_code(
-        match cmp.best_index {
-          Some(_) => 0
-          None => 2
-        },
+  let input_paths = collect_input_paths(opts)
+  match kind {
+    "multi_board_order" => {
+      let doc = match @protocol.decode_multi_board_order(src) {
+        Ok(d) => d
+        Err(e) => {
+          fail_proto(e)
+          return
+        }
+      }
+      let cmp = @lib.compare_strategies_with_additions(
+        doc.opening_inventory,
+        doc.added_new_boards,
+        doc.order,
+        strategy_pairs=[
+          (NewStockFirst, opts.cut_strategy),
+          (RemnantFirst, opts.cut_strategy),
+          (BestFit, opts.cut_strategy),
+        ],
       )
-    Err(m) => fail_stderr(m, 1)
+      let out_json = @protocol.stringify_json(
+        @protocol.encode_strategy_comparison(doc.opening_inventory, cmp),
+      )
+      match write_output_safe(opts.output, input_paths, opts.force, out_json) {
+        Ok(_) =>
+          js_set_exit_code(
+            match cmp.best_index {
+              Some(_) => 0
+              None => 2
+            },
+          )
+        Err(m) => fail_stderr(m, 1)
+      }
+    }
+    "cross_batch_order" => {
+      let doc = match @protocol.decode_cross_batch_order(src) {
+        Ok(d) => d
+        Err(e) => {
+          fail_proto(e)
+          return
+        }
+      }
+      let cmp = @protocol.compare_cross_batch_strategies(doc, opts.cut_strategy)
+      let out_json = @protocol.stringify_json(
+        @protocol.encode_cross_batch_strategy_comparison(cmp),
+      )
+      match write_output_safe(opts.output, input_paths, opts.force, out_json) {
+        Ok(_) =>
+          js_set_exit_code(
+            match cmp.best_strategy_id {
+              Some(_) => 0
+              None => 2
+            },
+          )
+        Err(m) => fail_stderr(m, 1)
+      }
+    }
+    other =>
+      fail_stderr(
+        "Unsupported document kind '\{other}' for compare (expected multi_board_order | cross_batch_order)",
+        1,
+      )
   }
 }
 
@@ -638,7 +718,12 @@ fn run_svg(opts : CliOpts) -> Unit {
         plan,
       )
       match
-        write_output_safe(opts.output, [in_path, plan_path], opts.force, svg) {
+        write_output_safe(
+          opts.output,
+          collect_input_paths(opts),
+          opts.force,
+          svg,
+        ) {
         Ok(_) => js_set_exit_code(if val.is_valid { 0 } else { 2 })
         Err(m) => fail_stderr(m, 1)
       }
@@ -673,7 +758,12 @@ fn run_svg(opts : CliOpts) -> Unit {
         closing,
       )
       match
-        write_output_safe(opts.output, [in_path, plan_path], opts.force, svg) {
+        write_output_safe(
+          opts.output,
+          collect_input_paths(opts),
+          opts.force,
+          svg,
+        ) {
         Ok(_) => js_set_exit_code(if val.is_valid { 0 } else { 2 })
         Err(m) => fail_stderr(m, 1)
       }
@@ -751,7 +841,7 @@ fn run_replay(opts : CliOpts) -> Unit {
       match
         write_output_safe(
           opts.output,
-          [in_path, plan_path],
+          collect_input_paths(opts),
           opts.force,
           out_json,
         ) {
@@ -787,7 +877,7 @@ fn run_replay(opts : CliOpts) -> Unit {
       match
         write_output_safe(
           opts.output,
-          [in_path, plan_path],
+          collect_input_paths(opts),
           opts.force,
           out_json,
         ) {
@@ -805,31 +895,74 @@ fn run_replay(opts : CliOpts) -> Unit {
 
 ///|
 fn run_batch(opts : CliOpts) -> Unit {
-  // If --plan is provided, independently validate a cross_batch_ledger JSON file.
+  let input_paths = collect_input_paths(opts)
+  // If --plan is provided:
+  // - with --input: authoritative external order validation (NEVER ignores --input)
+  // - without --input: ledger internal self-consistency check only (explicitly scoped)
   match opts.plan {
     Some(ledger_path) => {
-      let src = match read_text_safe(ledger_path) {
+      let ledger_src = match read_text_safe(ledger_path) {
         Ok(s) => s
         Err(code) => {
           fail_stderr("Cannot read ledger file (\{code})", 1)
           return
         }
       }
-      let (init_inv, batches) = match @protocol.decode_cross_batch_ledger(src) {
+      let (init_inv, batches) = match
+        @protocol.decode_cross_batch_ledger(ledger_src) {
         Ok(pair) => pair
         Err(e) => {
           fail_proto(e)
           return
         }
       }
-      let val = @lib.validate_multi_batch_sequence(init_inv, batches)
-      let out_json = @protocol.stringify_json(
-        @protocol.encode_batch_validation_report("cross_batch_ledger", val),
-      )
-      match
-        write_output_safe(opts.output, [ledger_path], opts.force, out_json) {
-        Ok(_) => js_set_exit_code(if val.is_valid { 0 } else { 2 })
-        Err(m) => fail_stderr(m, 1)
+      match opts.input {
+        Some(order_path) => {
+          let order_src = match read_text_safe(order_path) {
+            Ok(s) => s
+            Err(code) => {
+              fail_stderr("Cannot read input file (\{code})", 1)
+              return
+            }
+          }
+          let order_doc = match @protocol.decode_cross_batch_order(order_src) {
+            Ok(d) => d
+            Err(e) => {
+              fail_proto(e)
+              return
+            }
+          }
+          let val = @protocol.validate_ledger_against_order(
+            order_doc, init_inv, batches,
+          )
+          let out_json = @protocol.stringify_json(
+            @protocol.encode_batch_validation_report(
+              "cross_batch_ledger",
+              val,
+              validation_scope="external_authoritative_order",
+            ),
+          )
+          match
+            write_output_safe(opts.output, input_paths, opts.force, out_json) {
+            Ok(_) => js_set_exit_code(if val.is_valid { 0 } else { 2 })
+            Err(m) => fail_stderr(m, 1)
+          }
+        }
+        None => {
+          let val = @lib.validate_multi_batch_sequence(init_inv, batches)
+          let out_json = @protocol.stringify_json(
+            @protocol.encode_batch_validation_report(
+              "cross_batch_ledger",
+              val,
+              validation_scope="ledger_internal_self_consistency_only",
+            ),
+          )
+          match
+            write_output_safe(opts.output, input_paths, opts.force, out_json) {
+            Ok(_) => js_set_exit_code(if val.is_valid { 0 } else { 2 })
+            Err(m) => fail_stderr(m, 1)
+          }
+        }
       }
       return
     }
@@ -895,7 +1028,7 @@ fn run_batch(opts : CliOpts) -> Unit {
   let out_json = @protocol.stringify_json(
     @protocol.encode_cross_batch_ledger(doc.initial_inventory, recs, seq_val),
   )
-  match write_output_safe(opts.output, [in_path], opts.force, out_json) {
+  match write_output_safe(opts.output, input_paths, opts.force, out_json) {
     Ok(_) =>
       js_set_exit_code(if seq_val.is_valid && all_complete { 0 } else { 2 })
     Err(m) => fail_stderr(m, 1)

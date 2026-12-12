@@ -28,22 +28,60 @@ extern "js" fn js_file_exists(path : String) -> Bool =
 extern "js" fn js_same_path(a : String, b : String) -> Bool =
   #| (a, b) => {
   #|   try {
+  #|     const fs = require("node:fs");
   #|     const path = require("node:path");
-  #|     const ra = path.resolve(a);
-  #|     const rb = path.resolve(b);
-  #|     return process.platform === "win32" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+  #|     const norm = (s) => process.platform === "win32" ? s.toLowerCase() : s;
+  #|     const realOrResolve = (p) => {
+  #|       const abs = path.resolve(p);
+  #|       try {
+  #|         return (fs.realpathSync.native || fs.realpathSync)(abs);
+  #|       } catch (_) {
+  #|         try {
+  #|           const dir = (fs.realpathSync.native || fs.realpathSync)(path.dirname(abs));
+  #|           return path.join(dir, path.basename(abs));
+  #|         } catch (_) {
+  #|           return abs;
+  #|         }
+  #|       }
+  #|     };
+  #|     const ra = realOrResolve(a);
+  #|     const rb = realOrResolve(b);
+  #|     if (norm(ra) === norm(rb)) return true;
+  #|     try {
+  #|       const sa = fs.statSync(a, { bigint: true });
+  #|       const sb = fs.statSync(b, { bigint: true });
+  #|       if (sa.ino !== 0n && sb.ino !== 0n && sa.dev === sb.dev && sa.ino === sb.ino) {
+  #|         return true;
+  #|       }
+  #|     } catch (_) {}
+  #|     return false;
   #|   } catch (_) { return a === b; }
   #| }
 
 ///|
+/// Read raw bytes with a 4 MiB (4,194,304-byte) raw-byte limit, explicit UTF-8 BOM
+/// rejection (RFC 8259 §8.1), and strict fatal UTF-8 decoding (no U+FFFD replacement).
 extern "js" fn js_read_file_text(path : String) -> String =
   #| (p) => {
   #|   try {
   #|     const fs = require("node:fs");
+  #|     const MAX_BYTES = 4194304;
   #|     const st = fs.statSync(p);
   #|     if (!st.isFile()) return "ERR:NOT_A_FILE";
-  #|     if (st.size > 4194304) return "ERR:FILE_TOO_LARGE";
-  #|     return "OK:" + fs.readFileSync(p, "utf8");
+  #|     if (st.size > MAX_BYTES) return "ERR:FILE_TOO_LARGE";
+  #|     const buf = fs.readFileSync(p);
+  #|     if (buf.length > MAX_BYTES) return "ERR:FILE_TOO_LARGE";
+  #|     if (buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) {
+  #|       return "ERR:UTF8_BOM_NOT_ALLOWED";
+  #|     }
+  #|     let text;
+  #|     try {
+  #|       const dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  #|       text = dec.decode(buf);
+  #|     } catch (_) {
+  #|       return "ERR:INVALID_UTF8";
+  #|     }
+  #|     return "OK:" + text;
   #|   } catch (e) {
   #|     const code = e && e.code ? String(e.code) : "IO_ERROR";
   #|     return "ERR:" + code;

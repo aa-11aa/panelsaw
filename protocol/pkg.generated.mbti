@@ -22,6 +22,8 @@ pub const SCHEMA_VERSION : Int32 = 1
 
 pub fn build_comparison_metrics(@panelsaw.Inventory, @panelsaw.StrategyComparisonResult) -> Array[StrategyMetricsRow]
 
+pub fn compare_cross_batch_strategies(CrossBatchOrderDoc, @panelsaw.PlanStrategy) -> CrossBatchComparisonResult
+
 pub fn decode_cross_batch_ledger(String) -> Result[(@panelsaw.Inventory, Array[@panelsaw.BatchRecord]), ProtocolError]
 
 pub fn decode_cross_batch_order(String) -> Result[CrossBatchOrderDoc, ProtocolError]
@@ -38,13 +40,15 @@ pub fn decode_single_board_order(String) -> Result[SingleBoardOrderDoc, Protocol
 
 pub fn decode_single_board_plan(String) -> Result[@panelsaw.CutPlan, ProtocolError]
 
-pub fn encode_batch_validation_report(String, @panelsaw.BatchValidationResult) -> JsonVal
+pub fn encode_batch_validation_report(String, @panelsaw.BatchValidationResult, validation_scope? : String) -> JsonVal
 
 pub fn encode_batch_validation_result(@panelsaw.BatchValidationResult) -> JsonVal
 
 pub fn encode_cross_batch_ledger(@panelsaw.Inventory, Array[@panelsaw.BatchRecord], @panelsaw.BatchValidationResult) -> JsonVal
 
 pub fn encode_cross_batch_order(CrossBatchOrderDoc) -> JsonVal
+
+pub fn encode_cross_batch_strategy_comparison(CrossBatchComparisonResult) -> JsonVal
 
 pub fn encode_i32(Int32) -> JsonVal
 
@@ -80,9 +84,17 @@ pub fn parse_json_strict(String) -> Result[JsonVal, ProtocolError]
 
 pub fn stringify_json(JsonVal, pretty? : Bool) -> String
 
+pub fn validate_ledger_against_order(CrossBatchOrderDoc, @panelsaw.Inventory, Array[@panelsaw.BatchRecord]) -> @panelsaw.BatchValidationResult
+
 // Errors
 
 // Types and methods
+pub(all) struct CrossBatchComparisonResult {
+  batch_count : Int32
+  best_strategy_id : String?
+  rows : Array[CrossBatchStrategyRow]
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct CrossBatchInputItem {
   added_new_boards : Array[@panelsaw.StockItem]
@@ -100,6 +112,48 @@ pub(all) struct CrossBatchOrderDoc {
 pub fn CrossBatchOrderDoc::equal(Self, Self) -> Bool
 pub fn CrossBatchOrderDoc::not_equal(Self, Self) -> Bool
 pub fn CrossBatchOrderDoc::to_repr(Self) -> @debug.Repr
+
+pub(all) struct CrossBatchStepMetric {
+  batch_id : String
+  status : @panelsaw.PlanStatus
+  delivered_part_count : Int32
+  unplaced_part_count : Int32
+  consumed_new_board_count : Int32
+  consumed_new_board_area : Int64
+  consumed_remnant_count : Int32
+  consumed_remnant_area : Int64
+  delivered_parts_area : Int64
+  kerf_loss : Int64
+  trim_loss : Int64
+  scrap_area : Int64
+  recovered_remnant_area : Int64
+  total_cuts : Int32
+  single_batch_utilization_bps : Int64?
+}
+
+pub(all) struct CrossBatchStrategyRow {
+  rank : Int32
+  strategy_id : String
+  stock_strategy : @panelsaw.StockSelectionStrategy
+  cut_strategy : @panelsaw.PlanStrategy
+  delivered_part_count : Int32
+  unplaced_part_count : Int32
+  consumed_new_board_count : Int32
+  consumed_new_board_area : Int64
+  delivered_parts_area : Int64
+  consumed_remnant_count : Int32
+  consumed_remnant_area : Int64
+  processed_material_area : Int64
+  external_input_material_area : Int64
+  cross_batch_utilization_bps : Int64?
+  kerf_loss : Int64
+  trim_loss : Int64
+  scrap_area : Int64
+  total_cuts : Int32
+  is_valid : Bool
+  area_balance_error : Int64
+  batches : Array[CrossBatchStepMetric]
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum JsonVal {

@@ -217,3 +217,249 @@ test "protocol: strict error diagnostics (duplicate key, unknown field, version,
     Ok(_) => assert_true(false)
   }
 }
+
+///|
+test "validate_ledger_against_order rejects external width, kerf, inventory, batch-count, and batch-order tampering" {
+  let init_inv = @panelsaw.Inventory::new()
+  assert_true(
+    init_inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let r_k3 = @panelsaw.CutRules::simple(3, 2)
+  let rec = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+  let ord_a : @panelsaw.BatchOrder = {
+    batch_id: "ORD-A",
+    parts: [
+      {
+        part: { id: "A1", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: r_k3,
+    remnant_trim: NoRetrim,
+    recovery: rec,
+  }
+  let ord_b : @panelsaw.BatchOrder = {
+    batch_id: "ORD-B",
+    parts: [
+      {
+        part: { id: "B1P", width: 300, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: r_k3,
+    remnant_trim: NoRetrim,
+    recovery: rec,
+  }
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: init_inv,
+    batches: [
+      { added_new_boards: [], order: ord_a, },
+      { added_new_boards: [], order: ord_b, },
+    ],
+  }
+  // Build genuine ledger
+  let working = init_inv.clone()
+  let (pa, ca) = @panelsaw.plan_batch(
+    working,
+    ord_a,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_true(working.commit_batch([], ord_a, pa, ca).is_valid)
+  let (pb, cb) = @panelsaw.plan_batch(
+    working,
+    ord_b,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_true(working.commit_batch([], ord_b, pb, cb).is_valid)
+  let recs : Array[@panelsaw.BatchRecord] = [
+    { added_new_boards: [], order: ord_a, plan: pa, closing_inventory: ca, },
+    { added_new_boards: [], order: ord_b, plan: pb, closing_inventory: cb, },
+  ]
+
+  // 1. Original order passes
+  let ok_res = @protocol.validate_ledger_against_order(doc, init_inv, recs)
+  assert_true(ok_res.is_valid)
+  assert_eq(ok_res.area_balance_error, 0L)
+
+  // 2. External width 600 -> 601 rejected
+  let ord_a_601 : @panelsaw.BatchOrder = {
+    ..ord_a,
+    parts: [
+      {
+        part: { id: "A1", width: 601, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+  }
+  let res_601 = @protocol.validate_ledger_against_order(
+    {
+      initial_inventory: init_inv,
+      batches: [
+        { added_new_boards: [], order: ord_a_601, },
+        { added_new_boards: [], order: ord_b, },
+      ],
+    },
+    init_inv,
+    recs,
+  )
+  assert_false(res_601.is_valid)
+
+  // 3. External kerf 3 -> 4 rejected
+  let ord_a_k4 : @panelsaw.BatchOrder = {
+    ..ord_a,
+    rules: @panelsaw.CutRules::simple(4, 2),
+  }
+  let res_k4 = @protocol.validate_ledger_against_order(
+    {
+      initial_inventory: init_inv,
+      batches: [
+        { added_new_boards: [], order: ord_a_k4, },
+        { added_new_boards: [], order: ord_b, },
+      ],
+    },
+    init_inv,
+    recs,
+  )
+  assert_false(res_k4.is_valid)
+
+  // 4. External inventory modified rejected
+  let alt_inv = @panelsaw.Inventory::new()
+  assert_true(
+    alt_inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1200, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let res_inv = @protocol.validate_ledger_against_order(
+    { ..doc, initial_inventory: alt_inv, },
+    init_inv,
+    recs,
+  )
+  assert_false(res_inv.is_valid)
+
+  // 5. Batch deleted rejected
+  let res_del = @protocol.validate_ledger_against_order(
+    {
+      initial_inventory: init_inv,
+      batches: [{ added_new_boards: [], order: ord_a, }],
+    },
+    init_inv,
+    recs,
+  )
+  assert_false(res_del.is_valid)
+
+  // 6. Batch order swapped rejected
+  let res_swap = @protocol.validate_ledger_against_order(
+    {
+      initial_inventory: init_inv,
+      batches: [
+        { added_new_boards: [], order: ord_b, },
+        { added_new_boards: [], order: ord_a, },
+      ],
+    },
+    init_inv,
+    recs,
+  )
+  assert_false(res_swap.is_valid)
+}
+
+///|
+test "compare_cross_batch_strategies isolates snapshots and never double-counts internal recycled remnants" {
+  let init_inv = @panelsaw.Inventory::new()
+  assert_true(
+    init_inv.add_new_board(
+      @panelsaw.StockItem::new_board("B-NEW-1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    init_inv.add_new_board(
+      @panelsaw.StockItem::new_board("B-NEW-2", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let r_k3 = @panelsaw.CutRules::simple(3, 2)
+  let rec = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: init_inv,
+    batches: [
+      {
+        added_new_boards: [],
+        order: {
+          batch_id: "XB-1",
+          parts: [
+            {
+              part: { id: "P1", width: 600, height: 500, allow_rotate: false, },
+              material: "OAK",
+              thickness: 18,
+              grain: NoGrain,
+            },
+          ],
+          rules: r_k3,
+          remnant_trim: NoRetrim,
+          recovery: rec,
+        },
+      },
+      {
+        added_new_boards: [],
+        order: {
+          batch_id: "XB-2",
+          parts: [
+            {
+              part: { id: "P2", width: 300, height: 500, allow_rotate: false, },
+              material: "OAK",
+              thickness: 18,
+              grain: NoGrain,
+            },
+          ],
+          rules: r_k3,
+          remnant_trim: NoRetrim,
+          recovery: rec,
+        },
+      },
+    ],
+  }
+  let cmp = @protocol.compare_cross_batch_strategies(doc, VerticalFirst)
+  assert_eq(cmp.batch_count, 2)
+  assert_eq(cmp.rows.length(), 3)
+  assert_eq(cmp.best_strategy_id, Some("RemnantFirst+VerticalFirst"))
+
+  // Verify RemnantFirst: external_input=500000 (NOT 698500!), util=450000/500000=9000 bps (0.9000)
+  let mut found_rem = false
+  let mut found_new = false
+  for row in cmp.rows {
+    assert_true(row.is_valid)
+    assert_eq(row.area_balance_error, 0L)
+    if row.stock_strategy == RemnantFirst {
+      found_rem = true
+      assert_eq(row.consumed_new_board_count, 1)
+      assert_eq(row.consumed_new_board_area, 500000L)
+      assert_eq(row.consumed_remnant_count, 1)
+      assert_eq(row.consumed_remnant_area, 198500L)
+      assert_eq(row.processed_material_area, 698500L)
+      assert_eq(row.external_input_material_area, 500000L)
+      assert_eq(row.cross_batch_utilization_bps, Some(9000L))
+    }
+    if row.stock_strategy == NewStockFirst {
+      found_new = true
+      assert_eq(row.consumed_new_board_count, 2)
+      assert_eq(row.consumed_new_board_area, 1000000L)
+      assert_eq(row.consumed_remnant_count, 0)
+      assert_eq(row.external_input_material_area, 1000000L)
+      assert_eq(row.cross_batch_utilization_bps, Some(4500L))
+    }
+  }
+  assert_true(found_rem)
+  assert_true(found_new)
+}
