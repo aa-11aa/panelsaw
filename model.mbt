@@ -1,26 +1,27 @@
 ///|
 /// Safe upper bound for any linear dimension (mm).
 /// 1_000_000 mm = 1,000 m; square is 10^12 mm^2, far below Int64::max_value.
-pub const MAX_DIMENSION : Int = 1_000_000
+pub const MAX_DIMENSION : Int32 = 1_000_000
 
 ///|
 /// Safe upper bound for saw blade kerf width (mm).
-pub const MAX_KERF : Int = 100_000
+pub const MAX_KERF : Int32 = 100_000
 
 ///|
 /// Safe upper bound for any single-edge trim allowance (mm).
-pub const MAX_TRIM : Int = 1_000_000
+pub const MAX_TRIM : Int32 = 1_000_000
 
 ///|
 /// Safe upper bound for number of parts in a single Phase 1 board problem.
-pub const MAX_PARTS : Int = 10_000
+pub const MAX_PARTS : Int32 = 10_000
 
 ///|
 /// Raw rectangular stock board in integer millimeters.
+#derive(Eq, Debug)
 pub(all) struct Board {
-  width : Int
-  height : Int
-} derive(Eq, Debug)
+  width : Int32
+  height : Int32
+}
 
 ///|
 pub extend Board with Eq::{equal, not_equal}
@@ -30,12 +31,13 @@ pub extend Board with @debug.Debug::{to_repr}
 
 ///|
 /// Integer half-open rectangle [x, x + width) x [y, y + height) with top-left origin (0, 0).
+#derive(Eq, Debug)
 pub(all) struct Rect {
-  x : Int
-  y : Int
-  width : Int
-  height : Int
-} derive(Eq, Debug)
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
 
 ///|
 pub extend Rect with Eq::{equal, not_equal}
@@ -45,12 +47,13 @@ pub extend Rect with @debug.Debug::{to_repr}
 
 ///|
 /// Requested finished part with unique identifier and rotation permission.
+#derive(Eq, Debug)
 pub(all) struct Part {
   id : String
-  width : Int
-  height : Int
+  width : Int32
+  height : Int32
   allow_rotate : Bool
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend Part with Eq::{equal, not_equal}
@@ -60,10 +63,11 @@ pub extend Part with @debug.Debug::{to_repr}
 
 ///|
 /// Guillotine cut direction.
+#derive(Eq, Debug)
 pub(all) enum CutDirection {
   Vertical
   Horizontal
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend CutDirection with Eq::{equal, not_equal}
@@ -82,16 +86,17 @@ pub fn CutDirection::opposite(self : CutDirection) -> CutDirection {
 
 ///|
 /// Single through-cut record in execution order.
+#derive(Eq, Debug)
 pub(all) struct Cut {
-  step : Int
-  parent_id : Int
+  step : Int32
+  parent_id : Int32
   direction : CutDirection
-  position : Int
-  kerf : Int
-  first_child_id : Int
-  second_child_id : Int
-  stage : Int
-} derive(Eq, Debug)
+  position : Int32
+  kerf : Int32
+  first_child_id : Int32
+  second_child_id : Int32
+  stage : Int32
+}
 
 ///|
 pub extend Cut with Eq::{equal, not_equal}
@@ -101,11 +106,12 @@ pub extend Cut with @debug.Debug::{to_repr}
 
 ///|
 /// Classification of a node in the guillotine cut tree.
+#derive(Eq, Debug)
 pub(all) enum CutNodeKind {
-  Internal(Int)
+  Internal(Int32)
   FinishedPart(String, Bool)
   Remnant
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend CutNodeKind with Eq::{equal, not_equal}
@@ -115,14 +121,15 @@ pub extend CutNodeKind with @debug.Debug::{to_repr}
 
 ///|
 /// Node in the guillotine cut tree.
+#derive(Eq, Debug)
 pub(all) struct CutNode {
-  id : Int
-  parent_id : Int?
+  id : Int32
+  parent_id : Int32?
   rect : Rect
   kind : CutNodeKind
-  left_child_id : Int?
-  right_child_id : Int?
-} derive(Eq, Debug)
+  left_child_id : Int32?
+  right_child_id : Int32?
+}
 
 ///|
 pub extend CutNode with Eq::{equal, not_equal}
@@ -132,10 +139,11 @@ pub extend CutNode with @debug.Debug::{to_repr}
 
 ///|
 /// Complete guillotine cut tree rooted at the usable (post-trim) board region.
+#derive(Eq, Debug)
 pub(all) struct CutTree {
-  root_id : Int
+  root_id : Int32
   nodes : Array[CutNode]
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend CutTree with Eq::{equal, not_equal}
@@ -145,14 +153,15 @@ pub extend CutTree with @debug.Debug::{to_repr}
 
 ///|
 /// Process constraints for staged guillotine cutting.
+#derive(Eq, Debug)
 pub(all) struct CutRules {
-  kerf : Int
-  trim_left : Int
-  trim_right : Int
-  trim_top : Int
-  trim_bottom : Int
-  max_stages : Int
-} derive(Eq, Debug)
+  kerf : Int32
+  trim_left : Int32
+  trim_right : Int32
+  trim_top : Int32
+  trim_bottom : Int32
+  max_stages : Int32
+}
 
 ///|
 pub extend CutRules with Eq::{equal, not_equal}
@@ -162,10 +171,11 @@ pub extend CutRules with @debug.Debug::{to_repr}
 
 ///|
 /// Deterministic staged guillotine planning strategy.
+#derive(Eq, Debug)
 pub(all) enum PlanStrategy {
   VerticalFirst
   HorizontalFirst
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend PlanStrategy with Eq::{equal, not_equal}
@@ -176,12 +186,13 @@ pub extend PlanStrategy with @debug.Debug::{to_repr}
 ///|
 /// Explicit outcome status of a planning run.
 /// Distinguishes heuristic non-solution (NoPlanFound) from mathematical infeasibility.
+#derive(Eq, Debug)
 pub(all) enum PlanStatus {
   Complete
   Partial
   InvalidInput
   NoPlanFound
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend PlanStatus with Eq::{equal, not_equal}
@@ -191,6 +202,7 @@ pub extend PlanStatus with @debug.Debug::{to_repr}
 
 ///|
 /// Exact integer area (mm^2) and cut statistics for a plan.
+#derive(Eq, Debug)
 pub(all) struct PlanStats {
   board_area : Int64
   usable_area : Int64
@@ -198,11 +210,11 @@ pub(all) struct PlanStats {
   parts_area : Int64
   kerf_loss : Int64
   remnant_area : Int64
-  cut_count : Int
-  stages_used : Int
-  placed_part_count : Int
-  remnant_count : Int
-} derive(Eq, Debug)
+  cut_count : Int32
+  stages_used : Int32
+  placed_part_count : Int32
+  remnant_count : Int32
+}
 
 ///|
 pub extend PlanStats with Eq::{equal, not_equal}
@@ -222,6 +234,7 @@ pub fn PlanStats::utilization(self : PlanStats) -> Double {
 
 ///|
 /// Complete cutting plan produced by a planner or constructed manually for validation.
+#derive(Eq, Debug)
 pub(all) struct CutPlan {
   board : Board
   rules : CutRules
@@ -232,7 +245,7 @@ pub(all) struct CutPlan {
   unplaced_part_ids : Array[String]
   stats : PlanStats
   input_issues : Array[ValidationIssue]
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend CutPlan with Eq::{equal, not_equal}
@@ -242,6 +255,7 @@ pub extend CutPlan with @debug.Debug::{to_repr}
 
 ///|
 /// Structured error codes returned by input checks and the independent replay validator.
+#derive(Eq, Debug)
 pub(all) enum ValidationCode {
   InvalidBoardDimension
   DimensionOverflow
@@ -254,6 +268,10 @@ pub(all) enum ValidationCode {
   InvalidTrim
   EmptyUsableArea
   InvalidMaxStages
+  BoardMismatch
+  RulesKerfMismatch
+  RulesTrimMismatch
+  RulesMaxStagesMismatch
   InvalidPlanStatus
   InvalidCutStepSequence
   ParentNotFound
@@ -281,7 +299,7 @@ pub(all) enum ValidationCode {
   OutOfBoundsRect
   AreaConservationFailed
   StatsMismatch
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend ValidationCode with Eq::{equal, not_equal}
@@ -291,16 +309,17 @@ pub extend ValidationCode with @debug.Debug::{to_repr}
 
 ///|
 /// Structured diagnostic issue with location, expected/actual values, and explanation.
+#derive(Eq, Debug)
 pub(all) struct ValidationIssue {
   code : ValidationCode
-  step : Int?
-  node_id : Int?
-  parent_id : Int?
+  step : Int32?
+  node_id : Int32?
+  parent_id : Int32?
   part_id : String?
   expected : String
   actual : String
   message : String
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend ValidationIssue with Eq::{equal, not_equal}
@@ -310,12 +329,13 @@ pub extend ValidationIssue with @debug.Debug::{to_repr}
 
 ///|
 /// Output of the independent cut-by-cut replay validator.
+#derive(Eq, Debug)
 pub(all) struct ValidationResult {
   is_valid : Bool
   issues : Array[ValidationIssue]
   recomputed_stats : PlanStats?
   area_balance_error : Int64
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend ValidationResult with Eq::{equal, not_equal}
@@ -330,10 +350,10 @@ pub fn make_issue(
   expected : String,
   actual : String,
   message : String,
-  step? : Int? = None,
-  node_id? : Int? = None,
-  parent_id? : Int? = None,
-  part_id? : String? = None,
+  step~ : Int32? = None,
+  node_id~ : Int32? = None,
+  parent_id~ : Int32? = None,
+  part_id~ : String? = None,
 ) -> ValidationIssue {
   { code, step, node_id, parent_id, part_id, expected, actual, message, }
 }
@@ -357,7 +377,7 @@ pub fn empty_stats() -> PlanStats {
 
 ///|
 /// Construct default rules with zero trim and given kerf and max stages.
-pub fn CutRules::simple(kerf : Int, max_stages : Int) -> CutRules {
+pub fn CutRules::simple(kerf : Int32, max_stages : Int32) -> CutRules {
   {
     kerf,
     trim_left: 0,
@@ -371,9 +391,9 @@ pub fn CutRules::simple(kerf : Int, max_stages : Int) -> CutRules {
 ///|
 /// Construct rules with uniform four-side trim.
 pub fn CutRules::uniform_trim(
-  kerf : Int,
-  trim : Int,
-  max_stages : Int,
+  kerf : Int32,
+  trim : Int32,
+  max_stages : Int32,
 ) -> CutRules {
   {
     kerf,
@@ -426,7 +446,7 @@ pub fn format_node_kind(k : CutNodeKind) -> String {
 }
 
 ///|
-pub fn format_opt_int(v : Int?) -> String {
+pub fn format_opt_int(v : Int32?) -> String {
   match v {
     Some(x) => "Some(\{x})"
     None => "None"

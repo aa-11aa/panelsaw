@@ -6,13 +6,15 @@ PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under i
 
 ## Phase 1 Scope
 
-- Exact integer domain model (lengths in `Int` mm, areas in `Int64` mm², promoted before multiplication, with explicit input bounds to prevent overflow).
+- Exact integer domain model (lengths in `Int32` mm, areas in `Int64` mm², promoted before multiplication, with explicit input bounds to prevent overflow).
 - Four-side trim preprocessing (`trim_loss = board_area - usable_area`, corners never double-counted).
 - Explicit guillotine `CutTree` and ordered `Cut` execution sequence with per-cut kerf accounting and leaf classification (`FinishedPart` vs `Remnant`).
 - Two deterministic staged guillotine planning strategies:
   - `VerticalFirst` (Stage 1 Vertical strips → Stage 2 Horizontal cuts → optional Stage 3 Vertical width trim).
   - `HorizontalFirst` (Stage 1 Horizontal strips → Stage 2 Vertical cuts → optional Stage 3 Horizontal height trim).
-- Independent cut-by-cut replay validator (`validate_plan`) that never invokes the planner, never shares the planner's cut execution builder, independently verifies every cut step, stage ordering, tree consistency, part dimensions/rotations, and enforces exact `0 mm²` global area conservation.
+- Independent cut-by-cut replay validator with explicit trust boundaries:
+  - `validate_plan_against(board, rules, parts, plan)`: enforces caller-supplied external order constraints (`board`, `rules`, `parts`), rejecting plans that alter board size, kerf, trim, or stage limits even if internally self-consistent.
+  - `validate_plan(plan, parts)`: validates internal cut replay, tree consistency, demand matching, and exact `0 mm²` area conservation using `plan.board` and `plan.rules`.
 
 ## Module Layout
 

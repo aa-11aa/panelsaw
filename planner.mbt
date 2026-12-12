@@ -1,7 +1,7 @@
 ///|
 /// Check whether a target span fits into an available span with exact match (0 cuts)
 /// or a legal guillotine cut leaving a strictly positive remnant after kerf.
-fn can_fit_span(target : Int, available : Int, kerf : Int) -> Bool {
+fn can_fit_span(target : Int32, available : Int32, kerf : Int32) -> Bool {
   if target <= 0 || available <= 0 || target > available {
     return false
   }
@@ -14,7 +14,11 @@ fn can_fit_span(target : Int, available : Int, kerf : Int) -> Bool {
 ///|
 /// Remaining span after placing `target` into `available` with `kerf`.
 /// Assumes `can_fit_span(target, available, kerf)` is true.
-fn remaining_after_fit(target : Int, available : Int, kerf : Int) -> Int {
+fn remaining_after_fit(
+  target : Int32,
+  available : Int32,
+  kerf : Int32,
+) -> Int32 {
   if target == available {
     0
   } else {
@@ -27,18 +31,18 @@ fn remaining_after_fit(target : Int, available : Int, kerf : Int) -> Int {
 priv struct PlannedCell {
   part_id : String
   rotated : Bool
-  primary_span : Int
-  secondary_span : Int
-  mut node_id : Int
+  primary_span : Int32
+  secondary_span : Int32
+  mut node_id : Int32
 }
 
 ///|
 /// Internal representation of a planned Stage-1 strip.
 priv struct PlannedStrip {
-  primary_span : Int
-  mut remaining_secondary : Int
+  primary_span : Int32
+  mut remaining_secondary : Int32
   cells : Array[PlannedCell]
-  mut node_id : Int
+  mut node_id : Int32
   mut rect : Rect
 }
 
@@ -83,8 +87,8 @@ fn sort_parts_horizontal_first(parts : Array[Part]) -> Array[Part] {
 fn candidate_orientations(
   part : Part,
   strategy : PlanStrategy,
-) -> Array[(Int, Int, Bool)] {
-  let cands : Array[(Int, Int, Bool)] = []
+) -> Array[(Int32, Int32, Bool)] {
+  let cands : Array[(Int32, Int32, Bool)] = []
   match strategy {
     VerticalFirst => {
       cands.push((part.width, part.height, false))
@@ -107,9 +111,9 @@ fn candidate_orientations(
 priv struct PlannerBuilder {
   nodes : Array[CutNode]
   cuts : Array[Cut]
-  mut next_node_id : Int
+  mut next_node_id : Int32
   mut last_dir : CutDirection?
-  mut cur_stage : Int
+  mut cur_stage : Int32
   mut kerf_loss : Int64
 }
 
@@ -136,11 +140,11 @@ fn PlannerBuilder::new(usable : Rect) -> PlannerBuilder {
 ///|
 fn PlannerBuilder::split_node(
   self : PlannerBuilder,
-  parent_id : Int,
+  parent_id : Int32,
   direction : CutDirection,
-  position : Int,
-  kerf : Int,
-) -> (Int, Rect, Int, Rect) {
+  position : Int32,
+  kerf : Int32,
+) -> (Int32, Rect, Int32, Rect) {
   let parent = self.nodes[parent_id]
   let c1_id = self.next_node_id
   let c2_id = self.next_node_id + 1
@@ -234,7 +238,7 @@ fn PlannerBuilder::split_node(
 ///|
 fn PlannerBuilder::mark_finished(
   self : PlannerBuilder,
-  node_id : Int,
+  node_id : Int32,
   part_id : String,
   rotated : Bool,
 ) -> Unit {
@@ -329,7 +333,7 @@ pub fn plan_cuts(
     //    choosing the strip with minimum remaining secondary span after placement.
     let mut best_exact_strip = -1
     let mut best_exact_rem_sec = MAX_DIMENSION + 1
-    let mut best_exact_cand : (Int, Int, Bool)? = None
+    let mut best_exact_cand : (Int32, Int32, Bool)? = None
 
     for si = 0; si < strips.length(); si = si + 1 {
       let strip = strips[si]
@@ -381,7 +385,7 @@ pub fn plan_cuts(
       let mut best_s3_strip = -1
       let mut best_s3_waste = MAX_DIMENSION + 1
       let mut best_s3_rem_sec = MAX_DIMENSION + 1
-      let mut best_s3_cand : (Int, Int, Bool)? = None
+      let mut best_s3_cand : (Int32, Int32, Bool)? = None
 
       for si = 0; si < strips.length(); si = si + 1 {
         let strip = strips[si]

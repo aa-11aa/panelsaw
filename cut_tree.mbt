@@ -1,6 +1,6 @@
 ///|
 /// Look up a node by ID in a CutTree.
-pub fn CutTree::find_node(self : CutTree, id : Int) -> CutNode? {
+pub fn CutTree::find_node(self : CutTree, id : Int32) -> CutNode? {
   for node in self.nodes {
     if node.id == id {
       return Some(node)

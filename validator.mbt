@@ -2,8 +2,8 @@
 /// Helper to build a failed ValidationResult with a single fatal issue or collected issues.
 fn fail_validation(
   issues : Array[ValidationIssue],
-  recomputed? : PlanStats? = None,
-  area_err? : Int64 = 0L,
+  recomputed~ : PlanStats? = None,
+  area_err~ : Int64 = 0L,
 ) -> ValidationResult {
   {
     is_valid: false,
@@ -14,14 +14,106 @@ fn fail_validation(
 }
 
 ///|
-/// Independently validate a CutPlan against a requested parts list by replaying
-/// every guillotine cut from the raw board and process rules.
+/// Independently validate a CutPlan against external caller-supplied order constraints
+/// (`board`, `rules`, `parts`) by checking order fidelity and replaying every guillotine cut
+/// strictly from the external board and process rules.
 ///
-/// This validator never invokes the planner, never trusts planner-supplied
-/// coordinates, stages, or statistics, and uses its own independent replay loop.
+/// Trust boundary:
+/// - `validate_plan_against(board, rules, parts, plan)` treats the caller-supplied `board`,
+///   `rules`, and `parts` as the authoritative specification. Any discrepancy between
+///   `plan.board` / `plan.rules` and the external order is rejected with structured errors
+///   even if `plan` is internally self-consistent.
+/// - Use this entry point whenever validating untrusted or externally supplied plans.
+pub fn validate_plan_against(
+  board : Board,
+  rules : CutRules,
+  parts : Array[Part],
+  plan : CutPlan,
+) -> ValidationResult {
+  // 1. Validate external caller-supplied order inputs independently.
+  let input_issues = validate_problem(board, rules, parts)
+  if input_issues.length() > 0 {
+    return fail_validation(input_issues)
+  }
+
+  // 2. Reject any plan that modifies external board or process rule constraints.
+  let mismatch_issues : Array[ValidationIssue] = []
+  if plan.board != board {
+    mismatch_issues.push(
+      make_issue(
+        BoardMismatch,
+        "\{board.width}x\{board.height}",
+        "\{plan.board.width}x\{plan.board.height}",
+        "Plan board dimensions do not match external order board.",
+      ),
+    )
+  }
+  if plan.rules.kerf != rules.kerf {
+    mismatch_issues.push(
+      make_issue(
+        RulesKerfMismatch,
+        "kerf = \{rules.kerf}",
+        "kerf = \{plan.rules.kerf}",
+        "Plan kerf width does not match external order process rules.",
+      ),
+    )
+  }
+  if plan.rules.trim_left != rules.trim_left ||
+    plan.rules.trim_right != rules.trim_right ||
+    plan.rules.trim_top != rules.trim_top ||
+    plan.rules.trim_bottom != rules.trim_bottom {
+    mismatch_issues.push(
+      make_issue(
+        RulesTrimMismatch,
+        "L:\{rules.trim_left}, R:\{rules.trim_right}, T:\{rules.trim_top}, B:\{rules.trim_bottom}",
+        "L:\{plan.rules.trim_left}, R:\{plan.rules.trim_right}, T:\{plan.rules.trim_top}, B:\{plan.rules.trim_bottom}",
+        "Plan four-side trim allowances do not match external order process rules.",
+      ),
+    )
+  }
+  if plan.rules.max_stages != rules.max_stages {
+    mismatch_issues.push(
+      make_issue(
+        RulesMaxStagesMismatch,
+        "max_stages = \{rules.max_stages}",
+        "max_stages = \{plan.rules.max_stages}",
+        "Plan max_stages does not match external order process rules.",
+      ),
+    )
+  }
+  if mismatch_issues.length() > 0 {
+    return fail_validation(mismatch_issues)
+  }
+
+  // 3. Replay strictly using external board and rules.
+  validate_plan_core(board, rules, parts, plan)
+}
+
+///|
+/// Independently validate a CutPlan's internal self-consistency and demand satisfaction
+/// using `plan.board` and `plan.rules`.
+///
+/// Trust boundary:
+/// - `validate_plan(plan, parts)` reads `board` and `rules` from `plan` itself. It verifies
+///   every cut, stage rule, tree node, part dimension/rotation, and exact area conservation,
+///   but assumes the caller already trusts `plan.board` and `plan.rules`.
+/// - To verify an untrusted plan against authoritative external order conditions, call
+///   `validate_plan_against(board, rules, parts, plan)`.
 pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
+  validate_plan_core(plan.board, plan.rules, parts, plan)
+}
+
+///|
+/// Core independent cut-by-cut replay engine.
+/// Never invokes the planner, never trusts planner-supplied coordinates, stages, or statistics.
+fn validate_plan_core(
+  board : Board,
+  rules : CutRules,
+  parts : Array[Part],
+  plan : CutPlan,
+) -> ValidationResult {
   // 1. Validate raw problem inputs independently.
-  let input_issues = validate_problem(plan.board, plan.rules, parts)
+  let input_issues = validate_problem(board, rules, parts)
   if input_issues.length() > 0 {
     return fail_validation(input_issues)
   }
@@ -41,7 +133,7 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
   }
 
   // 2. Independently compute usable (post-trim) region and trim loss.
-  let usable = match compute_usable_rect(plan.board, plan.rules) {
+  let usable = match compute_usable_rect(board, rules) {
     Some(r) => r
     None =>
       return fail_validation([
@@ -54,16 +146,16 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
       ])
   }
 
-  let raw_board_area = board_area(plan.board)
+  let raw_board_area = board_area(board)
   let usable_area = rect_area(usable)
   let trim_loss = raw_board_area - usable_area
 
   // 3. Independent replay state starting from root panel id = 0.
-  let active_panels : Map[Int, Rect] = Map([])
-  let consumed_panels : Map[Int, Bool] = Map([])
-  let all_rects : Map[Int, Rect] = Map([])
-  let replayed_parents : Map[Int, Int?] = Map([])
-  let replayed_cuts : Map[Int, (Int, Int, Int)] = Map([])
+  let active_panels : Map[Int32, Rect] = Map([])
+  let consumed_panels : Map[Int32, Bool] = Map([])
+  let all_rects : Map[Int32, Rect] = Map([])
+  let replayed_parents : Map[Int32, Int32?] = Map([])
+  let replayed_cuts : Map[Int32, (Int32, Int32, Int32)] = Map([])
 
   active_panels[0] = usable
   all_rects[0] = usable
@@ -136,11 +228,11 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
       ])
     }
 
-    if cut.kerf != plan.rules.kerf {
+    if cut.kerf != rules.kerf {
       return fail_validation([
         make_issue(
           KerfMismatch,
-          "kerf = \{plan.rules.kerf}",
+          "kerf = \{rules.kerf}",
           "kerf = \{cut.kerf}",
           "Cut kerf width does not match configured process rules.",
           step=Some(cut.step),
@@ -194,11 +286,11 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
         ),
       ])
     }
-    if cut.stage > plan.rules.max_stages {
+    if cut.stage > rules.max_stages {
       return fail_validation([
         make_issue(
           StageLimitExceeded,
-          "stage <= \{plan.rules.max_stages}",
+          "stage <= \{rules.max_stages}",
           "stage = \{cut.stage}",
           "Cut stage exceeds configured max_stages limit.",
           step=Some(cut.step),
@@ -373,7 +465,7 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
 
   // 5. Global active leaf geometric checks (bounds + pairwise non-overlap).
   let issues : Array[ValidationIssue] = []
-  let active_list : Array[(Int, Rect)] = []
+  let active_list : Array[(Int32, Rect)] = []
   for id, r in active_panels {
     active_list.push((id, r))
     if !rect_contains(usable, r) {
@@ -419,7 +511,7 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
     )
   }
 
-  let tree_map : Map[Int, CutNode] = Map([])
+  let tree_map : Map[Int32, CutNode] = Map([])
   for node in plan.tree.nodes {
     if tree_map.contains(node.id) {
       issues.push(
@@ -546,7 +638,7 @@ pub fn validate_plan(plan : CutPlan, parts : Array[Part]) -> ValidationResult {
     req_map[p.id] = p
   }
 
-  let delivered : Map[String, Int] = Map([])
+  let delivered : Map[String, Int32] = Map([])
   let mut parts_area_sum = 0L
   let mut remnant_area_sum = 0L
   let mut placed_part_count = 0
