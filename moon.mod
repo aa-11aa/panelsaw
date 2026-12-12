@@ -4,7 +4,7 @@ version = "0.1.0"
 
 readme = "README.mbt.md"
 
-repository = ""
+repository = "https://github.com/aa-11aa/panelsaw"
 
 license = "MIT"
 
@@ -18,4 +18,4 @@ keywords = [
 
 preferred_target = "wasm"
 
-description = "Staged guillotine panel cutting planner and independent cut-by-cut replay validator."
+description = "Staged guillotine panel cutting planner, cross-order remnant reuse engine, and independent cut-by-cut replay validator."

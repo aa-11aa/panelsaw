@@ -1,83 +1,71 @@
 # PanelSaw
 
-**Staged Guillotine Panel Cutting Planner, Multi-Board Remnant Reuse Engine, Independent Replay Validator, Protocol v1, CLI & Wasm Browser Workbench** (Phase 1 + Phase 2 + Phase 3A + Phase 3B)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.0` pre-release candidate)
 
-PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under industrial 2-stage and 3-stage guillotine process constraints, multi-board / multi-remnant inventory tracking, and exact integer area conservation.
+> Planned repository target: `https://github.com/aa-11aa/panelsaw` (local pre-release candidate; not yet published to GitHub, Mooncakes, or GitHub Pages).
 
-## Capabilities
+## Overview
 
-### Phase 1 (Single-Board Core & Independent Validator)
-- Exact integer domain model (lengths in `Int32` mm, areas in `Int64` mm², promoted before multiplication, with explicit input bounds to prevent overflow).
-- Four-side trim preprocessing (`trim_loss = board_area - usable_area`, corners never double-counted).
-- Explicit guillotine `CutTree` and ordered `Cut` execution sequence with per-cut kerf accounting and leaf classification (`FinishedPart` vs `Remnant`).
-- Two deterministic single-board staged guillotine strategies: `VerticalFirst` and `HorizontalFirst` (covering 2-stage and 3-stage cutting).
-- Independent cut-by-cut replay validator with explicit trust boundaries:
-  - `validate_plan_against(board, rules, parts, plan)`: enforces caller-supplied external order constraints (`board`, `rules`, `parts`), rejecting plans that alter board size, kerf, trim, or stage limits even if internally self-consistent.
-  - `validate_plan(plan, parts)`: validates internal cut replay, tree consistency, demand matching, and exact `0 mm²` area conservation using `plan.board` and `plan.rules`.
+PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + standard linear-memory Wasm) for rectangular sheet/panel cutting under industrial **2-stage / 3-stage guillotine** constraints:
 
-### Phase 2 (Cross-Order Remnant Reuse, Multi-Board Planning & Cross-Batch Validation)
-- Trackable `StockItem` / `Inventory` model supporting new boards, reusable remnants, material/thickness/grain compatibility, strict threshold-based recovery classification (`RecoveryRules`, `>=` boundaries, configurable dimension-swapping with directional grain protection), no-double-trim remnant policy (`NoRetrim` / `ExplicitRetrim`), full lineage tracing (`trace_lineage`), independent integrity checking (`validate_inventory_integrity` preventing parent-child double counting, scrapped parents, oversized remnants, direct-child cumulative area overflow, sibling batch conflicts, missing/invalid source nodes or blank identifiers, collision-free structural nested-map `(parent, batch, node)` source uniqueness, and lineage cycles), snapshot isolation (`Inventory::clone`), and atomic validated commits (`Inventory::commit_batch`).
-  - *Historical Inventory Verification Boundary*: For external historical remnants whose parent board or original `CutTree` is absent from the current snapshot, `validate_inventory_integrity` enforces required non-blank source metadata (`parent_stock_id`, `source_batch_id`, `source_node_id >= 1`), source-key uniqueness, and direct-child cumulative area `<= parent_area` (whenever the parent is present). Because area bounds are a necessary condition rather than a geometric proof, historical snapshots without original cut trees cannot independently prove geometric realizability of prior cuts.
-- Multi-board / multi-remnant heuristic planners (`plan_batch_with_additions`, `plan_batch`) and deterministic multi-strategy comparison (`compare_strategies_with_additions`, `compare_strategies`) supporting both existing inventory and newly added boards in the same batch across three distinct stock selection strategies:
-  - `NewStockFirst` (baseline prioritizing new boards)
-  - `RemnantFirst` (prioritizing compatible reusable remnants)
-  - `BestFit` (evaluating actual guillotine cut outcomes across all compatible stock to optimize parts delivered, scrap, utilization, losses, and cut count)
-- Unified 5-metric business comparison (`BusinessScore`, `compare_business_scores`: delivered parts → new board area → scrap → kerf → cuts) separating true business ties from automatic deterministic ID tie-breaking, plus ID-free scenario deduplication (`scenario_business_signature`).
-- Checked overflow-safe `Int64` arithmetic (`checked_add_i64`, `checked_add_many_i64`, `checked_mul_i64`, `checked_util_bps`) across inventory, planner, and validator.
-- Independent cross-batch validator (`validate_batch_transition`, `validate_multi_batch_sequence`) verifying opening/post-addition/closing inventory integrity, every board sub-plan via Phase 1 `validate_plan_against`, stock uniqueness, double consumption, fabricated stock, material/thickness/grain alignment, remnant classification, lineage acyclicity, event logs, closing inventory parity, and exact `0 mm²` single-batch & cumulative multi-batch area conservation.
+- **Exact Integer Geometry**: Dimensions in `Int32` mm (`<= 1_000_000`), areas in `Int64` mm² (`MAX_SAFE_AREA = 9_000_000_000_000_000_000`), zero floating-point tolerance.
+- **Staged Through-Cut Planning**: Deterministic `VerticalFirst` and `HorizontalFirst` single-board strategies with per-cut kerf loss, four-side trim preprocessing, and grain/rotation constraints.
+- **Independent Cut-by-Cut Replay Validator**: Replays external plans directly against caller-supplied order constraints (`validate_plan_against`, `validate_batch_transition`, `validate_multi_batch_sequence`) with strict `0 mm²` area conservation.
+- **Cross-Order Remnant Reuse & Multi-Strategy Comparison**: Tracks stock lineage (`NewBoard → ReusableRemnant → Scrap`), enforces strict `>=` recovery thresholds, and compares `NewStockFirst`, `RemnantFirst`, and `BestFit` on isolated inventory snapshots using `BusinessScore`.
+- **Protocol v1, CLI, Static SVG & Wasm Web Workbench**: Strict JSON Protocol v1 (`protocol/`), step-by-step replay (`replay/`), offline SVG renderer (`render/`), Node.js CLI (`cmd/panelsaw/`), and standard linear-memory Wasm browser bridge (`web_bridge/` + `web/`).
 
-### Phase 3A (JSON Protocol v1, Step-by-Step Replay, Static SVG & Scriptable CLI)
-- **PanelSaw JSON Protocol v1 (`protocol/`, JS + Wasm)**: Pure-MoonBit strict JSON parser & typed codecs (`schema_version = 1`) with duplicate-key rejection, unknown-field rejection, nesting/size/array limits, exact decimal-string `Int64` encoding (zero `Double` rounding above `2^53 - 1`), and structured JSON-path diagnostics.
-- **Step-by-Step Cut Replay (`replay/`, JS + Wasm)**: Incremental cut-by-cut replay model (`Step 0` + cut deltas + `reconstruct_frame` supporting forward, jump, and backward inspection) with per-step active-panel `0 mm²` area conservation and independent validator parity.
-- **Static SVG Generator (`render/`, JS + Wasm)**: Pure-MoonBit proportional SVG renderer with four-side trim, kerf regions (plus visual hairline guides when narrow), finished parts, classified reusable remnants & hatched scrap, numbered stage-tagged cut lines, XML escaping, zero scripts/external assets, and prominent `INVALID / 校验失败` diagnostics on invalid plans.
-- **Scriptable CLI (`cmd/panelsaw/`, JS + Node.js)**: Thin `extern "js"` file/CLI/exit-code adapter wrapping the pure-MoonBit engine (`check`, `plan`, `validate`, `compare`, `svg`, `replay`, `batch`), with strict `stdout`/`stderr` separation, `--force` overwrite protection, same-path protection, and deterministic exit codes (`0` / `1` / `2`).
-- **Examples & Docs (`examples/`, `docs/`)**: Public synthetic judge demonstration inputs (Cases A–E), [Protocol v1 specification](docs/protocol-v1.md), [CLI & Examples guide](docs/cli-and-examples.md), and [Web Workbench & Wasm guide](docs/web-demo.md).
+## Minimal Library Example
 
-### Phase 3B (Interactive Browser Workbench powered by MoonBit Wasm)
-- **Standard Linear-Memory Wasm Engine (`web_bridge/`, JS + Wasm)**: MoonBit `foreign_library` exporting a lossless UTF-16 Int32 ABI (`in_reset`, `in_push_u16`, `run_op`, `out_len`, `out_get_u16`) with zero external Wasm imports and zero experimental Wasm-GC requirements.
-- **Static Industrial Workbench (`web/`)**: Pure HTML/CSS/ES-Module JS (zero framework, zero CDN, GitHub Pages subpath ready) covering real step-by-step cut playback (Case A), cross-order remnant lineage & area ledger (Case B), 3-strategy comparison & cross-batch early-abort diagnostics (Cases C & E), unexecutable cut conflict diagnostics (Case D), live parameter editing, local JSON import/export, and SVG download.
-- **Build, Preview & Parity Scripts (`scripts/`)**: `build_web.mjs`, `serve_web.mjs`, `cli_regression.mjs` (20 cases), and `wasm_cli_parity.mjs` (8 Wasm-vs-CLI exact parity checks).
+```moonbit nocheck
+///|
+fn demo() -> Unit {
+  let board : @panelsaw.Board = { width: 1000, height: 500, }
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "P1", width: 400, height: 500, allow_rotate: false, },
+    { id: "P2", width: 597, height: 500, allow_rotate: false, },
+  ]
+  let (plan, validation) = @panelsaw.plan_and_validate(
+    board,
+    rules,
+    parts,
+    VerticalFirst,
+  )
+  // validation.is_valid == true, validation.area_balance_error == 0L
+  println(
+    "valid=\{validation.is_valid}, err=\{validation.area_balance_error}, cuts=\{plan.stats.cut_count}",
+  )
+}
+```
 
-## Module Layout
+## Verified Benchmarks & Scope
 
-### Core Engine (JS + Wasm)
-- `model.mbt`: Phase 1 domain types, safe bounds, structured validation codes, and formatting helpers.
-- `geometry.mbt`: Exact `Int64` area arithmetic, half-open rectangle predicates, four-side trim calculation, and input validation.
-- `cut_tree.mbt`: Read-only `CutTree` query helpers and plan summary formatting.
-- `planner.mbt`: Deterministic `VerticalFirst` and `HorizontalFirst` single-board staged guillotine planners.
-- `validator.mbt`: Independent single-board cut-by-cut replay validator (`validate_plan_against`, `validate_plan`).
-- `inventory_model.mbt`: Phase 2 domain types (grain, stock items, recovery rules, batch orders, strategies, events, stats, cross-batch validation codes).
-- `inventory.mbt`: Overflow-safe `checked_add_i64`, `classify_remnant`, grain/trim rules, in-memory `Inventory`, lineage tracing, and atomic validated commit.
-- `multi_planner.mbt`: Multi-board / multi-remnant planner (`plan_batch`, `plan_batch_with_additions`) and deterministic strategy comparator (`compare_strategies`, `compare_strategies_with_additions`).
-- `batch_validator.mbt`: Independent cross-batch & multi-batch ledger validator (`validate_batch_transition`, `validate_multi_batch_sequence`).
-- `panelsaw.mbt`: Top-level library facade (`plan_and_validate`).
-- `panelsaw_test.mbt`, `validator_test.mbt`, `batch_test.mbt`, `phase2_cases_test.mbt`, `phase2_batch_test.mbt`: Phase 1 & Phase 2 unit, counterexample, lineage, and 120-scenario / 720-run batch suites.
-- `cmd/main/main.mbt`: Minimal runnable demonstration executable for Phase 1 & Phase 2 (JS + Wasm).
+- **Case A (3-stage vs 2-stage)**: `1000×600`, kerf `3` → 3-stage delivers `3/3` in `6` cuts (`526,100` parts, `9,240` kerf, `64,660` remnant, `0 mm²` error); 2-stage delivers `2/3` (`Partial`, unplaced `[P2]`).
+- **Case B (Cross-Order Remnant Reuse)**: `1000×500` → Order A delivers `600×500` + `397×500` reusable remnant (`198,500`) → Order B reuses that remnant (`0` new board area) to deliver `300×500` + `94×500` scrap (`47,000`). Ledger: `500,000 = 300,000 + 150,000 + 1,500 + 1,500 + 47,000` (`0 mm²` error).
+- **Case E (Cross-Batch 3-Strategy Comparison)**: On this specific 2-batch case, `RemnantFirst` achieves `90.00%` cross-batch utilization (`450,000 / 500,000` external input) vs `45.00%` (`450,000 / 1,000,000`) for `BestFit` and `NewStockFirst`. Case-specific result; not a universal improvement claim.
+- **Batch Suite**: `120` distinct ID-free business scenarios × `2` batches × `3` strategies = `720` runs, `0` replay failures, `0` area-balance failures.
 
-### Phase 3A Packages & Assets
-- `replay/` (JS + Wasm): `replay.mbt`, `replay_test.mbt` — incremental step-by-step cut replay data & frame reconstructor.
-- `protocol/` (JS + Wasm): `json_strict.mbt`, `codec.mbt`, `protocol_test.mbt` — PanelSaw JSON Protocol v1 strict parser & exact `Int64` codecs.
-- `render/` (JS + Wasm): `svg.mbt`, `svg_test.mbt`, `perturbation_test.mbt` — static SVG generator, XML safety checks, and real-engine perturbation tests.
-- `cmd/panelsaw/` (`supported_targets = "js"`): `platform_js.mbt`, `main.mbt` — Node.js CLI entry point.
-- `examples/`: Synthetic demo JSON inputs for Cases A, B, C, and D.
-- `docs/`: `protocol-v1.md` and `cli-and-examples.md`.
-
-## Verification Commands (`moonc v1.0.0-rc2+`)
+## Verification Commands (`moonc >= 1.0.0-rc1`, verified on `v1.0.0-rc2`)
 
 ```bash
-moon version --all
 moon check --target js --deny-warn
 moon check --target wasm --deny-warn
 moon build --target js
 moon build --target wasm
+moon build --target wasm --release
 moon test --target js
 moon test --target wasm
 moon fmt --check
 moon run --target js cmd/main
 moon run --target wasm cmd/main
-moon run --target js cmd/panelsaw -- --help
 ```
 
-## License
+## Known Limitations
 
-MIT
+- Heuristic planners do not claim global optimality; `Partial` / `NoPlanFound` does not prove mathematical infeasibility.
+- No CNC / G-code machine control.
+- `cmd/panelsaw` is JS/Node.js-only; all library, protocol, replay, render, and Wasm bridge packages support both JS and Wasm.
+
+## License & Provenance
+
+MIT License (`Copyright (c) 2026 aa-11aa`). Pure MoonBit standard-library implementation with no copied third-party source code. See [README.md](README.md) and `docs/` for full Chinese documentation.

@@ -1,68 +1,150 @@
 # PanelSaw
 
-**Staged Guillotine Panel Cutting Planner, Multi-Board Remnant Reuse Engine, Independent Replay Validator, Protocol v1, CLI & Wasm Browser Workbench** (Phase 1 + Phase 2 + Phase 3A + Phase 3B)
+**板材分级直切规划与工艺校验引擎（Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator）**
 
-PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under industrial 2-stage and 3-stage guillotine process constraints, multi-board / multi-remnant inventory tracking, and exact integer area conservation.
+> **状态说明**：当前处于 `0.1.0` 本地发布前候选阶段（拟定仓库 `https://github.com/aa-11aa/panelsaw`，尚未推送公开仓库、尚未发布至 Mooncakes、尚未部署在线 Pages，CI 工作流尚未在远端托管运行）。
 
-## Capabilities
+---
 
-### Phase 1 (Single-Board Core & Independent Validator)
-- Exact integer domain model (lengths in `Int32` mm, areas in `Int64` mm², promoted before multiplication, with explicit input bounds to prevent overflow).
-- Four-side trim preprocessing (`trim_loss = board_area - usable_area`, corners never double-counted).
-- Explicit guillotine `CutTree` and ordered `Cut` execution sequence with per-cut kerf accounting and leaf classification (`FinishedPart` vs `Remnant`).
-- Two deterministic single-board staged guillotine strategies: `VerticalFirst` and `HorizontalFirst` (covering 2-stage and 3-stage cutting).
-- Independent cut-by-cut replay validator with explicit trust boundaries:
-  - `validate_plan_against(board, rules, parts, plan)`: enforces caller-supplied external order constraints (`board`, `rules`, `parts`), rejecting plans that alter board size, kerf, trim, or stage limits even if internally self-consistent.
-  - `validate_plan(plan, parts)`: validates internal cut replay, tree consistency, demand matching, and exact `0 mm²` area conservation using `plan.board` and `plan.rules`.
+## 1. 项目目标与应用场景
 
-### Phase 2 (Cross-Order Remnant Reuse, Multi-Board Planning & Cross-Batch Validation)
-- Trackable `StockItem` / `Inventory` model supporting new boards, reusable remnants, material/thickness/grain compatibility, strict threshold-based recovery classification (`RecoveryRules`, `>=` boundaries, configurable dimension-swapping with directional grain protection), no-double-trim remnant policy (`NoRetrim` / `ExplicitRetrim`), full lineage tracing (`trace_lineage`), independent integrity checking (`validate_inventory_integrity` preventing parent-child double counting, scrapped parents, oversized remnants, direct-child cumulative area overflow, sibling batch conflicts, missing/invalid source nodes or blank identifiers, collision-free structural nested-map `(parent, batch, node)` source uniqueness, and lineage cycles), snapshot isolation (`Inventory::clone`), and atomic validated commits (`Inventory::commit_batch`).
-  - *Historical Inventory Verification Boundary*: For external historical remnants whose parent board or original `CutTree` is absent from the current snapshot, `validate_inventory_integrity` enforces required non-blank source metadata (`parent_stock_id`, `source_batch_id`, `source_node_id >= 1`), source-key uniqueness, and direct-child cumulative area `<= parent_area` (whenever the parent is present). Because area bounds are a necessary condition rather than a geometric proof, historical snapshots without original cut trees cannot independently prove geometric realizability of prior cuts.
-- Multi-board / multi-remnant heuristic planners (`plan_batch_with_additions`, `plan_batch`) and deterministic multi-strategy comparison (`compare_strategies_with_additions`, `compare_strategies`) supporting both existing inventory and newly added boards in the same batch across three distinct stock selection strategies:
-  - `NewStockFirst` (baseline prioritizing new boards)
-  - `RemnantFirst` (prioritizing compatible reusable remnants)
-  - `BestFit` (evaluating actual guillotine cut outcomes across all compatible stock to optimize parts delivered, scrap, utilization, losses, and cut count)
-- Unified 5-metric business comparison (`BusinessScore`, `compare_business_scores`: delivered parts → new board area → scrap → kerf → cuts) separating true business ties from automatic deterministic ID tie-breaking, plus ID-free scenario deduplication (`scenario_business_signature`).
-- Checked overflow-safe `Int64` arithmetic (`checked_add_i64`, `checked_add_many_i64`, `checked_mul_i64`, `checked_util_bps`) across inventory, planner, and validator.
-- Independent cross-batch validator (`validate_batch_transition`, `validate_multi_batch_sequence`) verifying opening/post-addition/closing inventory integrity, every board sub-plan via Phase 1 `validate_plan_against`, stock uniqueness, double consumption, fabricated stock, material/thickness/grain alignment, remnant classification, lineage acyclicity, event logs, closing inventory parity, and exact `0 mm²` single-batch & cumulative multi-batch area conservation.
+在定制家居、板式家具、建筑装饰板与金属/亚克力矩形下料场景中，一个常见且代价高昂的工程问题是：**板件在二维平面上能够无重叠地摆入原板，但未必能按照工业推台锯/电子开料锯的分级贯穿直切（staged guillotine）工艺完成实际加工**。
 
-### Phase 3A (JSON Protocol v1, Step-by-Step Replay, Static SVG & Scriptable CLI)
-- **PanelSaw JSON Protocol v1 (`protocol/`, JS + Wasm)**: Pure-MoonBit strict JSON parser & typed codecs (`schema_version = 1`) with duplicate-key rejection, unknown-field rejection, nesting/size/array limits, exact decimal-string `Int64` encoding (zero `Double` rounding above `2^53 - 1`), and structured JSON-path diagnostics.
-- **Step-by-Step Cut Replay (`replay/`, JS + Wasm)**: Incremental cut-by-cut replay model (`Step 0` + cut deltas + `reconstruct_frame` supporting forward, jump, and backward inspection) with per-step active-panel `0 mm²` area conservation and independent validator parity.
-- **Static SVG Generator (`render/`, JS + Wasm)**: Pure-MoonBit proportional SVG renderer with four-side trim, kerf regions (plus visual hairline guides when narrow), finished parts, classified reusable remnants & hatched scrap, numbered stage-tagged cut lines, XML escaping, zero scripts/external assets, and prominent `INVALID / 校验失败` diagnostics on invalid plans.
-- **Scriptable CLI (`cmd/panelsaw/`, JS + Node.js)**: Thin `extern "js"` file/CLI/exit-code adapter wrapping the pure-MoonBit engine (`check`, `plan`, `validate`, `compare`, `svg`, `replay`, `batch`), with strict `stdout`/`stderr` separation, `--force` overwrite protection, same-path protection, and deterministic exit codes (`0` / `1` / `2`).
-- **Examples & Docs (`examples/`, `docs/`)**: Public synthetic judge demonstration inputs (Cases A–E), [Protocol v1 specification](docs/protocol-v1.md), [CLI & Examples guide](docs/cli-and-examples.md), and [Web Workbench & Wasm guide](docs/web-demo.md).
+PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，支持 JS 与标准线性内存 Wasm 双后端）构建，聚焦三个核心工程价值：
 
-### Phase 3B (Interactive Browser Workbench powered by MoonBit Wasm)
-- **Standard Linear-Memory Wasm Engine (`web_bridge/`, JS + Wasm)**: MoonBit `foreign_library` exporting a lossless UTF-16 Int32 ABI (`in_reset`, `in_push_u16`, `run_op`, `out_len`, `out_get_u16`) with zero external Wasm imports and zero experimental Wasm-GC requirements.
-- **Static Industrial Workbench (`web/`)**: Pure HTML/CSS/ES-Module JS (zero framework, zero CDN, GitHub Pages subpath ready) covering real step-by-step cut playback (Case A), cross-order remnant lineage & area ledger (Case B), 3-strategy comparison & cross-batch early-abort diagnostics (Cases C & E), unexecutable cut conflict diagnostics (Case D), live parameter editing, local JSON import/export, and SVG download.
-- **Build, Preview & Parity Scripts (`scripts/`)**: `build_web.mjs`, `serve_web.mjs`, `cli_regression.mjs` (20 cases), and `wasm_cli_parity.mjs` (8 Wasm-vs-CLI exact parity checks).
+1. **工业 2-stage / 3-stage 分级贯穿直切规划与独立逐刀重放校验**：输出完整切割树（`CutTree`）与有序刀次序列，由独立校验器从外部原始订单出发逐刀重放，严格保证面积守恒误差为 **`0 mm²`**（零浮点容差）。
+2. **跨订单余料回收与全链路追踪**：基于可配置的宽/高/面积阈值（`>=` 严格边界）自动区分可回收余料与废料，追踪 `原板 → 批次 → 叶节点 → 二次切割 → 最终废料` 完整来源链并防止重复领用或虚增面积。
+3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（~394 KB，零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
 
-## Module Layout
+---
 
-### Core Engine (JS + Wasm)
-- `model.mbt`: Phase 1 domain types, safe bounds, structured validation codes, and formatting helpers.
-- `geometry.mbt`: Exact `Int64` area arithmetic, half-open rectangle predicates, four-side trim calculation, and input validation.
-- `cut_tree.mbt`: Read-only `CutTree` query helpers and plan summary formatting.
-- `planner.mbt`: Deterministic `VerticalFirst` and `HorizontalFirst` single-board staged guillotine planners.
-- `validator.mbt`: Independent single-board cut-by-cut replay validator (`validate_plan_against`, `validate_plan`).
-- `inventory_model.mbt`: Phase 2 domain types (grain, stock items, recovery rules, batch orders, strategies, events, stats, cross-batch validation codes).
-- `inventory.mbt`: Overflow-safe `checked_add_i64`, `classify_remnant`, grain/trim rules, in-memory `Inventory`, lineage tracing, and atomic validated commit.
-- `multi_planner.mbt`: Multi-board / multi-remnant planner (`plan_batch`, `plan_batch_with_additions`) and deterministic strategy comparator (`compare_strategies`, `compare_strategies_with_additions`).
-- `batch_validator.mbt`: Independent cross-batch & multi-batch ledger validator (`validate_batch_transition`, `validate_multi_batch_sequence`).
-- `panelsaw.mbt`: Top-level library facade (`plan_and_validate`).
-- `panelsaw_test.mbt`, `validator_test.mbt`, `batch_test.mbt`, `phase2_cases_test.mbt`, `phase2_batch_test.mbt`: Phase 1 & Phase 2 unit, counterexample, lineage, and 120-scenario / 720-run batch suites.
-- `cmd/main/main.mbt`: Minimal runnable demonstration executable for Phase 1 & Phase 2 (JS + Wasm).
+## 2. 工业 2-Stage / 3-Stage 贯穿直切与工艺约束
 
-### Phase 3A Packages & Assets
-- `replay/` (JS + Wasm): `replay.mbt`, `replay_test.mbt` — incremental step-by-step cut replay data & frame reconstructor.
-- `protocol/` (JS + Wasm): `json_strict.mbt`, `codec.mbt`, `protocol_test.mbt` — PanelSaw JSON Protocol v1 strict parser & exact `Int64` codecs.
-- `render/` (JS + Wasm): `svg.mbt`, `svg_test.mbt`, `perturbation_test.mbt` — static SVG generator, XML safety checks, and real-engine perturbation tests.
-- `cmd/panelsaw/` (`supported_targets = "js"`): `platform_js.mbt`, `main.mbt` — Node.js CLI entry point.
-- `examples/`: Synthetic demo JSON inputs for Cases A, B, C, and D.
-- `docs/`: `protocol-v1.md` and `cli-and-examples.md`.
+- **精确整数几何**：全部线性尺寸采用 `Int32` 毫米（上限 `1_000_000 mm`），面积采用 `Int64` 平方毫米（乘法前类型提升，安全上限 `MAX_SAFE_AREA = 9_000_000_000_000_000_000 mm²`），禁止用浮点误差容忍代替几何正确性。
+- **分级贯穿直切**：
+  - 每次切割必须完整贯穿当前未被消耗的子板，生成两块正尺寸、不重叠的子板。
+  - 第一阶段可选水平或垂直方向；同一阶段刀次方向一致，相邻阶段方向交替；同方向连续切割不增加阶段数；严格区分 2-stage 与 3-stage 上限。
+- **锯缝、四边修边与纹理方向**：
+  - 逐刀扣除非负整数锯缝损耗（`kerf × 切割边长`）。
+  - 原板四边独立修边作为预处理一次核算（`trim_loss = board_area - usable_area`，四角不重复计入）；跨批次复用已修边余料默认不重复扣修边（`NoRetrim`），如需再修边须显式指定（`ExplicitRetrim`）。
+  - 支持材料类别、厚度匹配与纹理方向（`NoGrain` / `HorizontalGrain` / `VerticalGrain`）对 90° 旋转的限制。
 
-## Verification Commands (`moonc v1.0.0-rc2+`)
+---
+
+## 3. 独立逐刀重放校验与信任边界
+
+独立校验器**不调用规划器重新排样**，而是从外部原始订单出发，维护当前有效子板集合并逐刀重放：
+
+- `validate_plan_against(board, rules, parts, plan)`：以外部传入的原板、工艺规则与需求为权威依据，即使方案内部自洽，若擅自篡改板材尺寸、锯缝、修边或阶段上限仍会被拒绝。
+- `validate_plan(plan, parts)`：基于方案内嵌规则校验切割树、刀次序列、需求交付与 `0 mm²` 面积守恒。
+- `validate_batch_transition` / `validate_multi_batch_sequence` / `validate_ledger_against_order`：独立核验跨批次库存完整性、来源唯一性、无循环血缘、无重复领用、无虚增子余料面积与跨批次面积守恒。
+
+**非法切割定位实测（Case D）**：
+- 反例 1（`examples/case_d_through_cut_conflict_plan.json`）：独立校验精确拒绝 `InvalidCutPosition`，定位 **第 2 刀 / 父板 N1**（预期 `0 < position < 400`，实际 `position = 450`）。
+- 反例 2（`examples/case_d_unexecutable_plan.json`）：独立校验精确拒绝 `StageDirectionMismatch`，定位 **第 3 刀 / 父板 N2**（预期 `Horizontal for stage 2`，实际 `Vertical`）。
+- 输出 `conclusion_scope = "plan_unexecutable_order_feasibility_unproven"`，严格区分“当前指定方案不可执行”与“订单数学上无解”。
+
+---
+
+## 4. 代表性实测案例与适用范围
+
+### 4.1 六刀三阶段逐刀回放（Case A）
+- 输入：原板 `1000×600 mm`，锯缝 `3 mm`，无修边，禁止旋转；需求 `P1 600×300`、`P2 400×290`、`P3 390×590`。
+- 实测结果：
+  - **3-stage (`VerticalFirst`)**：`Complete`（3/3 交付），`6 刀`，实际使用 `3` 阶段，成品面积 `526,100 mm²`，锯缝 `9,240 mm²`，剩余 `64,660 mm²`，面积误差 **`0 mm²`**。
+  - **2-stage (`VerticalFirst`)**：`Partial`（2/3 交付，未完成 `[P2]`），`4 刀`，锯缝 `6,570 mm²`，面积误差 **`0 mm²`**。
+
+### 4.2 `397×500` 余料跨订单复用（Case B）
+- 输入：期初原板 `1000×500 mm`（`500,000 mm²`），锯缝 `3 mm`，最小回收宽/高 `100 mm`；订单 A 需 `600×500`，订单 B 需 `300×500`。
+- 实测结果：
+  - 订单 A：交付 `600×500`（`300,000 mm²`），锯缝 `1,500 mm²`，回收余料 `ORDER-A-R-B1-N2`（`397×500`，`198,500 mm²`）。
+  - 订单 B：领用上述余料，新增原板消耗 **`0`**；交付 `300×500`（`150,000 mm²`），锯缝 `1,500 mm²`，剩余 `94×500`（`47,000 mm²`，因宽 `< 100 mm` 归为废料）。
+  - 跨订单面积总账：`500,000 = 300,000 + 150,000 + 1,500 + 1,500 + 47,000`，误差 **`0 mm²`**。
+
+### 4.3 三策略量化对比（Case E 跨批次 & 120 场景批量对照）
+- **指定人工可复算跨批次案例（Case E，`examples/case_e_cross_batch_compare.json`）**：2 张 `1000×500` 新原板，连续两批需求 `600×500` 与 `300×500`（锯缝 `3 mm`）：
+  - `RemnantFirst+VerticalFirst`：新板 1 张（外部投入 `500,000 mm²`），复用内部余料 `198,500 mm²`（不重复计入外部投入），交付 `450,000 mm²`，跨批次利用率 **`90.00%`**，误差 `0 mm²`。
+  - `BestFit+VerticalFirst` / `NewStockFirst+VerticalFirst`：新板 2 张（外部投入 `1,000,000 mm²`），交付 `450,000 mm²`，跨批次利用率 **`45.00%`**，误差 `0 mm²`。
+  - *适用范围说明*：`90% / 45% / 45%` 仅针对上述特定跨批次示例，不代表普遍提升比例，也不预设任一策略永远获胜。
+- **批量确定性对照（`cmd/main`）**：**120 组**无 ID 业务去重场景 × 2 批次 × 3 策略 = **720 次规划**，独立重放失败 **`0`**，面积守恒失败 **`0`**；`RemnantFirst`、`BestFit`、`NewStockFirst` 在不同场景下各有胜负与平局。
+
+---
+
+## 5. 工具链要求与安装
+
+- **MoonBit 工具链**：需要 `moonc >= 1.0.0-rc1`（本仓在 `moonc v1.0.0-rc2+ca74ebe6d` 与 `moon 0.1.20261207` 上完成全部验证）。
+- **Node.js**：用于运行 JS CLI、网页构建/预览脚本与回归脚本（本仓在 `Node.js v24.21.0` 上验证，兼容 Node.js 20+）。
+
+---
+
+## 6. 最小 MoonBit 库调用示例
+
+```moonbit
+fn demo() -> Unit {
+  let board : @panelsaw.Board = { width: 1000, height: 500 }
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "P1", width: 400, height: 500, allow_rotate: false },
+    { id: "P2", width: 597, height: 500, allow_rotate: false },
+  ]
+  let (plan, validation) = @panelsaw.plan_and_validate(
+    board,
+    rules,
+    parts,
+    VerticalFirst,
+  )
+  // validation.is_valid == true, validation.area_balance_error == 0L
+  // plan.stats: parts_area = 498500L, kerf_loss = 1500L
+  println("valid=\{validation.is_valid}, err=\{validation.area_balance_error}, cuts=\{plan.stats.cut_count}")
+}
+```
+
+---
+
+## 7. CLI 与 JSON 协议使用
+
+详见 [docs/protocol-v1.md](docs/protocol-v1.md) 与 [docs/cli-and-examples.md](docs/cli-and-examples.md)。常用命令：
+
+```bash
+moon run --target js cmd/panelsaw -- --help
+moon run --target js cmd/panelsaw -- check --input examples/case_a_3stage_order.json
+moon run --target js cmd/panelsaw -- plan --input examples/case_a_3stage_order.json --cut-strategy vertical-first --output out/plan_a.json
+moon run --target js cmd/panelsaw -- validate --input examples/case_a_3stage_order.json --plan out/plan_a.json
+moon run --target js cmd/panelsaw -- svg --input examples/case_a_3stage_order.json --plan out/plan_a.json --output out/case_a.svg
+moon run --target js cmd/panelsaw -- replay --input examples/case_a_3stage_order.json --plan out/plan_a.json --output out/case_a_replay.json
+moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.json --output out/case_b_ledger.json
+moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.json --plan out/case_b_ledger.json
+moon run --target js cmd/panelsaw -- compare --input examples/case_e_cross_batch_compare.json --output out/case_e_compare.json
+```
+
+---
+
+## 8. Wasm 浏览器工作台本地构建与预览
+
+详见 [docs/web-demo.md](docs/web-demo.md)：
+
+```bash
+moon build --target wasm --release
+node scripts/build_web.mjs
+node scripts/serve_web.mjs --port 4173
+# 浏览器访问 http://127.0.0.1:4173/
+```
+
+### 实跑浏览器工作台截图
+
+| 默认工业工作台（Case A 三阶段） | 逐刀切割过程（Step 3 / 6 高亮） |
+|---|---|
+| ![默认工作台](docs/screenshots/01_workbench_default.png) | ![逐刀切割过程](docs/screenshots/02_step_by_step_replay.png) |
+
+| 跨订单余料流转（Case B `397×500`） | 三策略量化对比（Case E `90% / 45% / 45%`） |
+|---|---|
+| ![跨订单余料流转](docs/screenshots/03_cross_order_remnant.png) | ![三策略量化对比](docs/screenshots/04_three_strategy_compare.png) |
+
+![不可切割冲突定位（Case D InvalidCutPosition）](docs/screenshots/05_conflict_diagnostics.png)
+
+---
+
+## 9. 完整测试与验证命令
 
 ```bash
 moon version --all
@@ -70,14 +152,30 @@ moon check --target js --deny-warn
 moon check --target wasm --deny-warn
 moon build --target js
 moon build --target wasm
+moon build --target wasm --release
 moon test --target js
 moon test --target wasm
 moon fmt --check
 moon run --target js cmd/main
 moon run --target wasm cmd/main
-moon run --target js cmd/panelsaw -- --help
+node scripts/build_web.mjs
+node scripts/cli_regression.mjs
+node scripts/wasm_cli_parity.mjs
+node scripts/browser_regression.mjs
 ```
 
-## License
+---
 
-MIT
+## 10. 已知限制与算法边界
+
+- **启发式策略边界**：所有规划策略（`VerticalFirst` / `HorizontalFirst` × `NewStockFirst` / `RemnantFirst` / `BestFit`）均为确定性启发式算法，**不宣称全局最优**；返回 `Partial` 或 `NoPlanFound` 仅说明当前启发式策略在给定约束下未找到完整方案，不能等同于订单在数学上无解。
+- **不涉及机床控制**：本项目专注于整数几何排样、分级工艺约束与独立校验，**不包含** CNC 机床控制、G-code 生成或硬件驱动。
+- **历史库存验证边界**：对于不包含原始切割树的外部历史余料快照，校验器可验证来源元数据完整性、唯一性与直接子余料累计面积不大于已知父板面积（必要条件），但不能独立证明缺失切割树的历史几何可实现性。
+- **平台边界**：`cmd/panelsaw` 依赖 Node.js 文件系统适配，仅支持 `--target js`；核心库、`protocol`、`replay`、`render`、`web_bridge` 均支持 JS/Wasm 双后端；网页工作台需通过 HTTP 服务加载 `.wasm`。
+
+---
+
+## 11. 许可证与第三方来源说明
+
+- **许可证**：本项目全部自有源码与文档采用 [MIT License](LICENSE)（Copyright (c) 2026 aa-11aa）。
+- **依赖与原创声明**：MoonBit 核心库、协议编解码、回放引擎、静态 SVG 渲染器与 Wasm 桥接层均基于 MoonBit 标准库自主实现，**未复制、移植任何其他参赛或外部项目源码**；参考的公开背景规范包括矩形二维下料（2D Guillotine Cutting Stock Problem）与 JSON RFC 8259。
