@@ -158,101 +158,6 @@ pub fn validate_recovery_rules(
       ),
     )
   }
-  // 5. Direct-child cumulative area upper bound and sibling batch consistency per parent.
-  //    Aggregates ALL direct child remnants of each parent_stock_id regardless of child status
-  //    (Available, Consumed, Scrapped), without double-counting grandchildren.
-  //    Verification boundary: cumulative area <= parent_area is a necessary condition for
-  //    historical snapshots lacking original cut trees, not a proof of geometric realizability.
-  let direct_children : Map[String, Array[StockItem]] = Map([])
-  for item in inventory.items {
-    if item.kind == ReusableRemnant {
-      match item.parent_stock_id {
-        Some(pid) =>
-          match direct_children.get(pid) {
-            Some(list) => list.push(item)
-            None => direct_children[pid] = [item]
-          }
-        None => ()
-      }
-    }
-  }
-
-  for pid, children in direct_children {
-    // A single parent stock item can only be consumed once in a single batch;
-    // direct siblings claiming different source_batch_id values are contradictory.
-    let mut first_batch : String? = None
-    let mut first_child_id = ""
-    let mut cum_area = 0L
-    let mut area_overflowed = false
-    let child_ids : Array[String] = []
-
-    for child in children {
-      child_ids.push(child.id)
-      if child.source_batch_id.length() > 0 {
-        match first_batch {
-          None => {
-            first_batch = Some(child.source_batch_id)
-            first_child_id = child.id
-          }
-          Some(fb) =>
-            if fb != child.source_batch_id {
-              issues.push(
-                make_batch_issue(
-                  ParentBatchConflict,
-                  "all direct children of parent \{pid} share source_batch_id = \{fb} (from \{first_child_id})",
-                  "child \{child.id} claims source_batch_id = \{child.source_batch_id}",
-                  "Direct child remnants of the same parent stock item claim conflicting source batch IDs.",
-                  batch_id~,
-                  stock_id=Some(child.id),
-                  board_id=Some(pid),
-                ),
-              )
-            }
-        }
-      }
-      if !area_overflowed {
-        match checked_add_i64(cum_area, stock_area(child)) {
-          Some(next) => cum_area = next
-          None => {
-            area_overflowed = true
-            issues.push(
-              make_batch_issue(
-                ArithmeticOverflow,
-                "cumulative direct-child area for parent \{pid} <= \{MAX_SAFE_AREA}",
-                "overflow",
-                "Cumulative direct-child remnant area overflowed safe Int64 bounds.",
-                batch_id~,
-                stock_id=Some(pid),
-              ),
-            )
-          }
-        }
-      }
-    }
-
-    if !area_overflowed {
-      match by_id.get(pid) {
-        Some(parent) => {
-          let parent_area = stock_area(parent)
-          if cum_area > parent_area {
-            issues.push(
-              make_batch_issue(
-                ParentChildrenAreaExceeded,
-                "parent \{pid} area = \{parent_area} mm^2 (cumulative direct-child area <= \{parent_area} mm^2)",
-                "cumulative direct-child area = \{cum_area} mm^2 across children \{format_strings(child_ids)}",
-                "Cumulative area of direct child remnants exceeds known parent stock area.",
-                batch_id~,
-                stock_id=Some(pid),
-                board_id=Some(parent.origin_board_id),
-              ),
-            )
-          }
-        }
-        None => ()
-      }
-    }
-  }
-
   issues
 }
 
@@ -342,43 +247,76 @@ pub fn effective_rules_for_stock(
 }
 
 ///|
-/// Validate basic invariants of a single StockItem.
+/// Check whether a string is empty or consists solely of whitespace characters.
+fn is_blank(s : String) -> Bool {
+  if s.length() == 0 {
+    return true
+  }
+  for c in s {
+    if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Validate basic invariants and allowed source-field combinations of a single StockItem.
+///
+/// Allowed field combinations:
+/// - Both NewBoard and ReusableRemnant: non-blank `id`, `origin_board_id`, `source_batch_id`,
+///   `material`, and positive `width`/`height`/`thickness` <= MAX_DIMENSION.
+/// - NewBoard: `parent_stock_id == None`, `source_node_id == None`, `origin_board_id == id`.
+/// - ReusableRemnant: `parent_stock_id == Some(pid)` (non-blank, `pid != id`),
+///   `source_node_id == Some(nid)` (`nid >= 1`, matching CutTree non-root leaf numbering).
 pub fn validate_stock_item(
   item : StockItem,
   batch_id~ : String? = None,
 ) -> Array[BatchValidationIssue] {
   let issues : Array[BatchValidationIssue] = []
-  if item.id.length() == 0 {
+  if is_blank(item.id) {
     issues.push(
       make_batch_issue(
         InvalidStockItem,
-        "non-empty stock id",
-        "\"\"",
-        "Stock item ID must not be empty.",
+        "non-blank stock id",
+        "\"\{item.id}\"",
+        "Stock item ID must not be empty or whitespace-only.",
         batch_id~,
         stock_id=Some(item.id),
       ),
     )
   }
-  if item.origin_board_id.length() == 0 {
+  if is_blank(item.origin_board_id) {
     issues.push(
       make_batch_issue(
         InvalidStockItem,
-        "non-empty origin_board_id",
-        "\"\"",
-        "Stock item origin_board_id must not be empty.",
+        "non-blank origin_board_id",
+        "\"\{item.origin_board_id}\"",
+        "Stock item origin_board_id must not be empty or whitespace-only.",
         batch_id~,
         stock_id=Some(item.id),
       ),
     )
   }
-  if item.material.length() == 0 {
+  if is_blank(item.source_batch_id) {
+    issues.push(
+      make_batch_issue(
+        InvalidSourceBatch,
+        "non-blank source_batch_id",
+        "\"\{item.source_batch_id}\"",
+        "Stock item source_batch_id must not be empty or whitespace-only.",
+        batch_id~,
+        stock_id=Some(item.id),
+      ),
+    )
+  }
+  if is_blank(item.material) {
     issues.push(
       make_batch_issue(
         InvalidStockItem,
-        "non-empty material",
-        "\"\"",
-        "Stock item material must not be empty.",
+        "non-blank material",
+        "\"\{item.material}\"",
+        "Stock item material must not be empty or whitespace-only.",
         batch_id~,
         stock_id=Some(item.id),
       ),
@@ -434,6 +372,18 @@ pub fn validate_stock_item(
           ),
         )
       }
+      if item.source_node_id != None {
+        issues.push(
+          make_batch_issue(
+            InvalidSourceNode,
+            "source_node_id = None for NewBoard",
+            format_opt_int(item.source_node_id),
+            "NewBoard must not carry a cut tree source_node_id.",
+            batch_id~,
+            stock_id=Some(item.id),
+          ),
+        )
+      }
       if item.origin_board_id != item.id {
         issues.push(
           make_batch_issue(
@@ -447,7 +397,7 @@ pub fn validate_stock_item(
         )
       }
     }
-    ReusableRemnant =>
+    ReusableRemnant => {
       match item.parent_stock_id {
         None =>
           issues.push(
@@ -461,115 +411,59 @@ pub fn validate_stock_item(
             ),
           )
         Some(pid) =>
-          if pid.length() == 0 || pid == item.id {
+          if is_blank(pid) {
+            issues.push(
+              make_batch_issue(
+                LineageParentMismatch,
+                "non-blank parent_stock_id",
+                "\"\{pid}\"",
+                "ReusableRemnant parent_stock_id must not be empty or whitespace-only.",
+                batch_id~,
+                stock_id=Some(item.id),
+              ),
+            )
+          } else if pid == item.id {
             issues.push(
               make_batch_issue(
                 LineageCycleDetected,
-                "non-empty parent_stock_id != self",
+                "parent_stock_id != self",
                 pid,
-                "ReusableRemnant parent_stock_id is empty or self-referential.",
+                "ReusableRemnant parent_stock_id is self-referential.",
                 batch_id~,
                 stock_id=Some(item.id),
               ),
             )
           }
       }
-  }
-  // 5. Direct-child cumulative area upper bound and sibling batch consistency per parent.
-  //    Aggregates ALL direct child remnants of each parent_stock_id regardless of child status
-  //    (Available, Consumed, Scrapped), without double-counting grandchildren.
-  //    Verification boundary: cumulative area <= parent_area is a necessary condition for
-  //    historical snapshots lacking original cut trees, not a proof of geometric realizability.
-  let direct_children : Map[String, Array[StockItem]] = Map([])
-  for item in inventory.items {
-    if item.kind == ReusableRemnant {
-      match item.parent_stock_id {
-        Some(pid) =>
-          match direct_children.get(pid) {
-            Some(list) => list.push(item)
-            None => direct_children[pid] = [item]
-          }
-        None => ()
-      }
-    }
-  }
-
-  for pid, children in direct_children {
-    // A single parent stock item can only be consumed once in a single batch;
-    // direct siblings claiming different source_batch_id values are contradictory.
-    let mut first_batch : String? = None
-    let mut first_child_id = ""
-    let mut cum_area = 0L
-    let mut area_overflowed = false
-    let child_ids : Array[String] = []
-
-    for child in children {
-      child_ids.push(child.id)
-      if child.source_batch_id.length() > 0 {
-        match first_batch {
-          None => {
-            first_batch = Some(child.source_batch_id)
-            first_child_id = child.id
-          }
-          Some(fb) =>
-            if fb != child.source_batch_id {
-              issues.push(
-                make_batch_issue(
-                  ParentBatchConflict,
-                  "all direct children of parent \{pid} share source_batch_id = \{fb} (from \{first_child_id})",
-                  "child \{child.id} claims source_batch_id = \{child.source_batch_id}",
-                  "Direct child remnants of the same parent stock item claim conflicting source batch IDs.",
-                  batch_id~,
-                  stock_id=Some(child.id),
-                  board_id=Some(pid),
-                ),
-              )
-            }
-        }
-      }
-      if !area_overflowed {
-        match checked_add_i64(cum_area, stock_area(child)) {
-          Some(next) => cum_area = next
-          None => {
-            area_overflowed = true
+      match item.source_node_id {
+        None =>
+          issues.push(
+            make_batch_issue(
+              MissingSourceNode,
+              "Some(node_id >= 1) for ReusableRemnant",
+              "None",
+              "ReusableRemnant must specify its CutTree source_node_id (cannot be None).",
+              batch_id~,
+              stock_id=Some(item.id),
+            ),
+          )
+        Some(nid) =>
+          if nid <= 0 {
             issues.push(
               make_batch_issue(
-                ArithmeticOverflow,
-                "cumulative direct-child area for parent \{pid} <= \{MAX_SAFE_AREA}",
-                "overflow",
-                "Cumulative direct-child remnant area overflowed safe Int64 bounds.",
+                InvalidSourceNode,
+                "source_node_id >= 1 (CutTree non-root child leaf)",
+                "\{nid}",
+                "ReusableRemnant source_node_id must be a positive CutTree child node ID.",
                 batch_id~,
-                stock_id=Some(pid),
+                stock_id=Some(item.id),
+                node_id=Some(nid),
               ),
             )
           }
-        }
-      }
-    }
-
-    if !area_overflowed {
-      match by_id.get(pid) {
-        Some(parent) => {
-          let parent_area = stock_area(parent)
-          if cum_area > parent_area {
-            issues.push(
-              make_batch_issue(
-                ParentChildrenAreaExceeded,
-                "parent \{pid} area = \{parent_area} mm^2 (cumulative direct-child area <= \{parent_area} mm^2)",
-                "cumulative direct-child area = \{cum_area} mm^2 across children \{format_strings(child_ids)}",
-                "Cumulative area of direct child remnants exceeds known parent stock area.",
-                batch_id~,
-                stock_id=Some(pid),
-                board_id=Some(parent.origin_board_id),
-              ),
-            )
-          }
-        }
-        None => ()
       }
     }
   }
-
   issues
 }
 

@@ -193,7 +193,12 @@ pub(all) enum BatchValidationCode {
   ParentStillAvailable
   ParentScrapped
   RemnantExceedsParent
+  ParentChildrenAreaExceeded
+  ParentBatchConflict
   DuplicateRemnantSource
+  InvalidSourceBatch
+  MissingSourceNode
+  InvalidSourceNode
   FabricatedInventory
   SubPlanValidationFailed
   DuplicateBatchPartDelivery
