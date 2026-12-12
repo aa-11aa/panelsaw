@@ -282,6 +282,8 @@ pub(all) enum BatchValidationCode {
   ParentStillAvailable
   ParentScrapped
   RemnantExceedsParent
+  ParentChildrenAreaExceeded
+  ParentBatchConflict
   DuplicateRemnantSource
   FabricatedInventory
   SubPlanValidationFailed
