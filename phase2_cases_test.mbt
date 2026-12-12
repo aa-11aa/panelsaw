@@ -1286,3 +1286,368 @@ test "phase2.1 benchmark: plan_batch_with_additions (empty opening + 1000x500 ad
   assert_eq(p_dim.status, InvalidInput)
   assert_eq(p_dim.input_issues[0].code, InvalidStockItem)
 }
+
+///|
+test "phase2.2 gap 1: direct-child cumulative area limit, batch conflict, exact equality, and 3-generation lineage" {
+  let parent_p : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_board("P", 1000, 500, "OAK", 18),
+    status: Consumed,
+  }
+  let r1 = @panelsaw.StockItem::new_remnant("R1", parent_p, "B0", 2, 600, 500)
+  let r2 = @panelsaw.StockItem::new_remnant("R2", parent_p, "B0", 3, 600, 500)
+
+  // 1a. Two Available direct children sum to 600000 > 500000 -> ParentChildrenAreaExceeded
+  let inv_over : @panelsaw.Inventory = { items: [parent_p, r1], }
+  let inv_over_before = inv_over.clone()
+  match inv_over.add_remnant(r2) {
+    Err(iss) => {
+      assert_eq(iss.code, ParentChildrenAreaExceeded)
+      assert_eq(iss.stock_id, Some("P"))
+      assert_eq(iss.board_id, Some("P"))
+    }
+    Ok(_) => assert_true(false)
+  }
+  // Admission failure rolls back inventory untouched
+  assert_eq(inv_over, inv_over_before)
+
+  // 1b. Direct Inventory struct bypass caught by validate_inventory_integrity and validate_batch_transition
+  let bypassed_over : @panelsaw.Inventory = { items: [parent_p, r1, r2], }
+  let errs_over = @panelsaw.validate_inventory_integrity(bypassed_over)
+  assert_eq(errs_over.length(), 1)
+  assert_eq(errs_over[0].code, ParentChildrenAreaExceeded)
+
+  let probe_order : @panelsaw.BatchOrder = {
+    batch_id: "ORD-OVER",
+    parts: [
+      {
+        part: { id: "X1", width: 200, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let clean_inv : @panelsaw.Inventory = { items: [parent_p, r1], }
+  let (clean_p, clean_c) = @panelsaw.plan_batch(
+    clean_inv,
+    probe_order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let val_over = @panelsaw.validate_batch_transition(
+    bypassed_over,
+    [],
+    probe_order,
+    clean_p,
+    clean_c,
+  )
+  assert_false(val_over.is_valid)
+  assert_eq(val_over.issues[0].code, ParentChildrenAreaExceeded)
+
+  // 1c. Attempting to bypass by changing source_batch_id on R2 -> BOTH ParentBatchConflict and ParentChildrenAreaExceeded
+  let r2_diff_batch : @panelsaw.StockItem = { ..r2, source_batch_id: "B1", }
+  let errs_bypass_batch = @panelsaw.validate_inventory_integrity({
+    items: [parent_p, r1, r2_diff_batch],
+  })
+  let mut has_batch_conflict = false
+  let mut has_area_exceeded = false
+  for iss in errs_bypass_batch {
+    if iss.code == ParentBatchConflict {
+      has_batch_conflict = true
+    }
+    if iss.code == ParentChildrenAreaExceeded {
+      has_area_exceeded = true
+    }
+  }
+  assert_true(has_batch_conflict)
+  assert_true(has_area_exceeded)
+
+  // 1d. Consumed direct child R1 (300000) + Available direct child R2 (300000) still exceeds P (500000)
+  let r1_consumed : @panelsaw.StockItem = { ..r1, status: Consumed, }
+  let errs_hist = @panelsaw.validate_inventory_integrity({
+    items: [parent_p, r1_consumed, r2],
+  })
+  assert_eq(errs_hist.length(), 1)
+  assert_eq(errs_hist[0].code, ParentChildrenAreaExceeded)
+
+  // 1e. Cumulative direct-child area strictly equal to parent area (300000 + 200000 == 500000) -> valid
+  let r2_exact = @panelsaw.StockItem::new_remnant(
+    "R2-EXACT", parent_p, "B0", 3, 400, 500,
+  )
+  let inv_exact : @panelsaw.Inventory = { items: [parent_p, r1, r2_exact], }
+  assert_eq(@panelsaw.validate_inventory_integrity(inv_exact).length(), 0)
+
+  // 1f. Valid 3-generation lineage: grandchildren must NOT be added into grandparent direct-child area
+  // P (500000, Consumed) -> R1 (300000, Consumed) + R1b (198500, Available) [direct sum = 498500 <= 500000]
+  // R1 (300000, Consumed) -> R2 (200000, Consumed) [direct sum = 200000 <= 300000]
+  // R2 (200000, Consumed) -> R3 (125000, Available) [direct sum = 125000 <= 200000]
+  // Naive sum of all remnants = 823500 > 500000, yet each parent's direct-child sum is valid!
+  let r1b = @panelsaw.StockItem::new_remnant("R1B", parent_p, "B0", 3, 397, 500)
+  let gen2 : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_remnant("R2-G2", r1_consumed, "B1", 2, 400, 500),
+    status: Consumed,
+  }
+  let gen3 = @panelsaw.StockItem::new_remnant("R3-G3", gen2, "B2", 2, 250, 500)
+  let inv_3gen : @panelsaw.Inventory = {
+    items: [parent_p, r1_consumed, r1b, gen2, gen3],
+  }
+  assert_eq(@panelsaw.validate_inventory_integrity(inv_3gen).length(), 0)
+  assert_eq(inv_3gen.trace_lineage("R3-G3"), Ok(["R3-G3", "R2-G2", "R1", "P"]))
+  assert_eq(inv_3gen.available_area(), Some(323500L))
+}
+
+///|
+test "phase2.2 gap 2: source field completeness, whitespace checks, and duplicate-source bypass prevention" {
+  let parent_p : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_board("P", 1000, 500, "OAK", 18),
+    status: Consumed,
+  }
+  let valid_r = @panelsaw.StockItem::new_remnant(
+    "R1", parent_p, "B0", 2, 400, 500,
+  )
+
+  // Missing source_node_id = None -> MissingSourceNode (cannot bypass DuplicateRemnantSource!)
+  let r_no_node : @panelsaw.StockItem = {
+    ..valid_r,
+    id: "R-NONE",
+    source_node_id: None,
+  }
+  let inv = @panelsaw.Inventory::new()
+  match inv.add_remnant(r_no_node) {
+    Err(iss) => assert_eq(iss.code, MissingSourceNode)
+    Ok(_) => assert_true(false)
+  }
+  assert_eq(inv.items.length(), 0)
+
+  // Invalid source_node_id = Some(0) or Some(-1) on ReusableRemnant -> InvalidSourceNode
+  let r_node0 : @panelsaw.StockItem = {
+    ..valid_r,
+    id: "R-ZERO",
+    source_node_id: Some(0),
+  }
+  match inv.add_remnant(r_node0) {
+    Err(iss) => assert_eq(iss.code, InvalidSourceNode)
+    Ok(_) => assert_true(false)
+  }
+
+  // NewBoard illegally carrying source_node_id = Some(1) -> InvalidSourceNode
+  let nb_with_node : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_board("NB1", 1000, 500, "OAK", 18),
+    source_node_id: Some(1),
+  }
+  match inv.add_new_board(nb_with_node) {
+    Err(iss) => assert_eq(iss.code, InvalidSourceNode)
+    Ok(_) => assert_true(false)
+  }
+
+  // Empty and whitespace-only source_batch_id -> InvalidSourceBatch
+  let r_empty_batch : @panelsaw.StockItem = {
+    ..valid_r,
+    id: "R-EB",
+    source_batch_id: "",
+  }
+  let r_ws_batch : @panelsaw.StockItem = {
+    ..valid_r,
+    id: "R-WSB",
+    source_batch_id: "   \t\n ",
+  }
+  match inv.add_remnant(r_empty_batch) {
+    Err(iss) => assert_eq(iss.code, InvalidSourceBatch)
+    Ok(_) => assert_true(false)
+  }
+  match inv.add_remnant(r_ws_batch) {
+    Err(iss) => assert_eq(iss.code, InvalidSourceBatch)
+    Ok(_) => assert_true(false)
+  }
+
+  // Whitespace-only id, origin_board_id, parent_stock_id, material all rejected
+  let r_ws_parent : @panelsaw.StockItem = {
+    ..valid_r,
+    id: "R-WSP",
+    parent_stock_id: Some("  "),
+  }
+  match inv.add_remnant(r_ws_parent) {
+    Err(iss) => assert_eq(iss.code, LineageParentMismatch)
+    Ok(_) => assert_true(false)
+  }
+  let nb_ws_id = @panelsaw.StockItem::new_board("  ", 1000, 500, "OAK", 18)
+  match inv.add_new_board(nb_ws_id) {
+    Err(iss) => assert_eq(iss.code, InvalidStockItem)
+    Ok(_) => assert_true(false)
+  }
+  let nb_ws_mat = @panelsaw.StockItem::new_board("NB2", 1000, 500, " \t ", 18)
+  match inv.add_new_board(nb_ws_mat) {
+    Err(iss) => assert_eq(iss.code, InvalidStockItem)
+    Ok(_) => assert_true(false)
+  }
+
+  // Direct Inventory construction bypassing add_remnant rejected by validate_multi_batch_sequence
+  let bad_direct : @panelsaw.Inventory = { items: [parent_p, r_no_node], }
+  let order_probe : @panelsaw.BatchOrder = {
+    batch_id: "ORD-DIRECT",
+    parts: [
+      {
+        part: { id: "D1", width: 200, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let clean_inv : @panelsaw.Inventory = { items: [parent_p, valid_r], }
+  let (cp, cc) = @panelsaw.plan_batch(
+    clean_inv,
+    order_probe,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let seq_bad = @panelsaw.validate_multi_batch_sequence(bad_direct, [
+    {
+      added_new_boards: [],
+      order: order_probe,
+      plan: cp,
+      closing_inventory: cc,
+    },
+  ])
+  assert_false(seq_bad.is_valid)
+  assert_eq(seq_bad.issues[0].code, MissingSourceNode)
+
+  // Valid external historical remnant (parent absent from snapshot, valid source fields) passes cleanly
+  let hist_ok : @panelsaw.StockItem = {
+    id: "HIST-OK",
+    kind: ReusableRemnant,
+    origin_board_id: "EXT-BOARD-1",
+    source_batch_id: "EXT-BATCH-2026",
+    source_node_id: Some(2),
+    parent_stock_id: Some("EXT-BOARD-1"),
+    width: 397,
+    height: 500,
+    material: "OAK",
+    thickness: 18,
+    grain: NoGrain,
+    status: Available,
+    is_trimmed: true,
+  }
+  assert_true(inv.add_remnant(hist_ok) is Ok(_))
+  assert_eq(@panelsaw.validate_inventory_integrity(inv).length(), 0)
+}
+
+///|
+test "phase2.2 gap 3: collision-free nested source keys and length-prefixed business signatures" {
+  // 1. Distinct composite keys with `|` delimiter must coexist cleanly:
+  //    ("a", "b|c", 2) vs ("a|b", "c", 2)
+  let ra : @panelsaw.StockItem = {
+    id: "RA",
+    kind: ReusableRemnant,
+    origin_board_id: "a",
+    source_batch_id: "b|c",
+    source_node_id: Some(2),
+    parent_stock_id: Some("a"),
+    width: 200,
+    height: 200,
+    material: "OAK",
+    thickness: 18,
+    grain: NoGrain,
+    status: Available,
+    is_trimmed: true,
+  }
+  let rb : @panelsaw.StockItem = {
+    id: "RB",
+    kind: ReusableRemnant,
+    origin_board_id: "a|b",
+    source_batch_id: "c",
+    source_node_id: Some(2),
+    parent_stock_id: Some("a|b"),
+    width: 200,
+    height: 200,
+    material: "OAK",
+    thickness: 18,
+    grain: NoGrain,
+    status: Available,
+    is_trimmed: true,
+  }
+  let inv = @panelsaw.Inventory::new()
+  assert_true(inv.add_remnant(ra) is Ok(_))
+  assert_true(inv.add_remnant(rb) is Ok(_))
+  assert_eq(@panelsaw.validate_inventory_integrity(inv).length(), 0)
+
+  // 2. Identical composite keys containing special delimiters are STILL rejected
+  let rb_dup : @panelsaw.StockItem = { ..rb, id: "RB-DUP", }
+  match inv.add_remnant(rb_dup) {
+    Err(iss) => assert_eq(iss.code, DuplicateRemnantSource)
+    Ok(_) => assert_true(false)
+  }
+
+  // 3. Chinese, spaces, and special characters in source keys and materials handled stably
+  let rc_cn : @panelsaw.StockItem = {
+    id: "余料-中文 01",
+    kind: ReusableRemnant,
+    origin_board_id: "原板|甲:1",
+    source_batch_id: "批次 2026;一",
+    source_node_id: Some(4),
+    parent_stock_id: Some("原板|甲:1"),
+    width: 300,
+    height: 250,
+    material: "橡木 实木:18|特选",
+    thickness: 18,
+    grain: NoGrain,
+    status: Available,
+    is_trimmed: true,
+  }
+  assert_true(inv.add_remnant(rc_cn) is Ok(_))
+  assert_eq(@panelsaw.validate_inventory_integrity(inv).length(), 0)
+
+  // 4. Length-prefixed encode_tuple_key and scenario_business_signature never collide on delimiter tricks
+  assert_true(
+    @panelsaw.encode_tuple_key(["a", "b|c", "2"]) !=
+    @panelsaw.encode_tuple_key(["a|b", "c", "2"]),
+  )
+  assert_true(
+    @panelsaw.encode_tuple_key(["a;3:b", "c"]) !=
+    @panelsaw.encode_tuple_key(["a", "b;1:c"]),
+  )
+
+  let inv_s1 = @panelsaw.Inventory::new()
+  assert_true(
+    inv_s1.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK:18,MDF", 18),
+    )
+    is Ok(_),
+  )
+  let inv_s2 = @panelsaw.Inventory::new()
+  assert_true(
+    inv_s2.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    inv_s2.add_new_board(
+      @panelsaw.StockItem::new_board("B2", 1000, 500, "MDF", 18),
+    )
+    is Ok(_),
+  )
+  let ord_s : @panelsaw.BatchOrder = {
+    batch_id: "O1",
+    parts: [
+      {
+        part: { id: "P1", width: 300, height: 200, allow_rotate: false, },
+        material: "橡木 实木:18|特选",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let sig1 = @panelsaw.scenario_business_signature(inv_s1, [ord_s])
+  let sig2 = @panelsaw.scenario_business_signature(inv_s2, [ord_s])
+  assert_true(sig1 != sig2)
+}
