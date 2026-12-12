@@ -12,17 +12,33 @@ pub const MAX_KERF : Int32 = 100_000
 
 pub const MAX_PARTS : Int32 = 10_000
 
+pub const MAX_SAFE_AREA : Int64 = 9_000_000_000_000_000_000
+
 pub const MAX_TRIM : Int32 = 1_000_000
 
 pub fn board_area(Board) -> Int64
+
+pub fn checked_add_i64(Int64, Int64) -> Int64?
+
+pub fn classify_remnant(Rect, GrainDirection, RecoveryRules) -> Bool
+
+pub fn compare_strategies(Inventory, BatchOrder, strategy_pairs? : Array[(StockSelectionStrategy, PlanStrategy)]) -> StrategyComparisonResult
+
+pub fn compare_strategy_entries(StrategyComparisonEntry, StrategyComparisonEntry) -> Int32
 
 pub fn compute_trim_loss(Board, Rect) -> Int64
 
 pub fn compute_usable_rect(Board, CutRules) -> Rect?
 
+pub fn effective_rules_for_stock(StockItem, BatchOrder) -> CutRules
+
+pub fn empty_batch_stats() -> BatchStats
+
 pub fn empty_stats() -> PlanStats
 
 pub fn format_dir(CutDirection) -> String
+
+pub fn format_grain(GrainDirection) -> String
 
 pub fn format_node_kind(CutNodeKind) -> String
 
@@ -36,15 +52,23 @@ pub fn format_stats(PlanStats) -> String
 
 pub fn format_status(PlanStatus) -> String
 
+pub fn format_stock_strategy(StockSelectionStrategy) -> String
+
 pub fn format_strategy(PlanStrategy) -> String
 
 pub fn format_strings(Array[String]) -> String
+
+pub fn grain_rotation_valid(GrainDirection, GrainDirection, Bool) -> Bool
+
+pub fn make_batch_issue(BatchValidationCode, String, String, String, batch_id? : String?, stock_id? : String?, board_id? : String?, part_id? : String?, step? : Int32?, node_id? : Int32?) -> BatchValidationIssue
 
 pub fn make_issue(ValidationCode, String, String, String, step? : Int32?, node_id? : Int32?, parent_id? : Int32?, part_id? : String?) -> ValidationIssue
 
 pub fn part_area(Part) -> Int64
 
 pub fn plan_and_validate(Board, CutRules, Array[Part], PlanStrategy) -> (CutPlan, ValidationResult)
+
+pub fn plan_batch(Inventory, BatchOrder, StockSelectionStrategy, PlanStrategy) -> (MultiBoardPlan, Inventory)
 
 pub fn plan_cuts(Board, CutRules, Array[Part], PlanStrategy) -> CutPlan
 
@@ -58,7 +82,17 @@ pub fn rect_contains(Rect, Rect) -> Bool
 
 pub fn rects_overlap(Rect, Rect) -> Bool
 
+pub fn stock_area(StockItem) -> Int64
+
+pub fn strategy_pair_id(StockSelectionStrategy, PlanStrategy) -> String
+
+pub fn validate_batch_order(BatchOrder) -> Array[BatchValidationIssue]
+
+pub fn validate_batch_transition(Inventory, Array[StockItem], BatchOrder, MultiBoardPlan, Inventory) -> BatchValidationResult
+
 pub fn validate_board(Board) -> Array[ValidationIssue]
+
+pub fn validate_multi_batch_sequence(Inventory, Array[BatchRecord]) -> BatchValidationResult
 
 pub fn validate_parts(Array[Part]) -> Array[ValidationIssue]
 
@@ -68,11 +102,123 @@ pub fn validate_plan_against(Board, CutRules, Array[Part], CutPlan) -> Validatio
 
 pub fn validate_problem(Board, CutRules, Array[Part]) -> Array[ValidationIssue]
 
+pub fn validate_recovery_rules(RecoveryRules, batch_id? : String?) -> Array[BatchValidationIssue]
+
 pub fn validate_rules(Board, CutRules) -> Array[ValidationIssue]
+
+pub fn validate_stock_item(StockItem, batch_id? : String?) -> Array[BatchValidationIssue]
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct BatchOrder {
+  batch_id : String
+  parts : Array[OrderPart]
+  rules : CutRules
+  remnant_trim : RemnantTrimPolicy
+  recovery : RecoveryRules
+}
+pub fn BatchOrder::equal(Self, Self) -> Bool
+pub fn BatchOrder::not_equal(Self, Self) -> Bool
+pub fn BatchOrder::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BatchRecord {
+  added_new_boards : Array[StockItem]
+  order : BatchOrder
+  plan : MultiBoardPlan
+  closing_inventory : Inventory
+}
+pub fn BatchRecord::equal(Self, Self) -> Bool
+pub fn BatchRecord::not_equal(Self, Self) -> Bool
+pub fn BatchRecord::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BatchStats {
+  opening_available_area : Int64
+  added_new_board_area : Int64
+  consumed_new_board_area : Int64
+  consumed_remnant_area : Int64
+  consumed_new_board_count : Int32
+  consumed_remnant_count : Int32
+  delivered_parts_area : Int64
+  kerf_loss : Int64
+  trim_loss : Int64
+  scrap_area : Int64
+  recovered_remnant_area : Int64
+  closing_available_area : Int64
+  total_cuts : Int32
+  delivered_part_count : Int32
+  unplaced_part_count : Int32
+}
+pub fn BatchStats::equal(Self, Self) -> Bool
+pub fn BatchStats::not_equal(Self, Self) -> Bool
+pub fn BatchStats::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BatchValidationCode {
+  InvalidBatchInput
+  InvalidStockItem
+  DuplicateStockId
+  StockNotFound
+  StockAlreadyConsumed
+  StockScrapped
+  StockStateMismatch
+  MaterialMismatch
+  ThicknessMismatch
+  IllegalGrainRotation
+  InvalidRecoveryRules
+  EffectiveRulesMismatch
+  RemnantClassificationError
+  LineageCycleDetected
+  LineageParentMismatch
+  LineageOriginMismatch
+  FabricatedInventory
+  SubPlanValidationFailed
+  DuplicateBatchPartDelivery
+  UnknownBatchPartId
+  MissingBatchPart
+  UnplacedBatchListMismatch
+  EventLogMismatch
+  ClosingInventoryMismatch
+  BatchAreaConservationFailed
+  BatchStatsMismatch
+  ArithmeticOverflow
+  InvalidBatchPlanStatus
+}
+pub fn BatchValidationCode::equal(Self, Self) -> Bool
+pub fn BatchValidationCode::not_equal(Self, Self) -> Bool
+pub fn BatchValidationCode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BatchValidationIssue {
+  code : BatchValidationCode
+  batch_id : String?
+  stock_id : String?
+  board_id : String?
+  part_id : String?
+  step : Int32?
+  node_id : Int32?
+  expected : String
+  actual : String
+  message : String
+}
+pub fn BatchValidationIssue::equal(Self, Self) -> Bool
+pub fn BatchValidationIssue::not_equal(Self, Self) -> Bool
+pub fn BatchValidationIssue::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BatchValidationResult {
+  is_valid : Bool
+  issues : Array[BatchValidationIssue]
+  recomputed_stats : BatchStats?
+  area_balance_error : Int64
+}
+pub fn BatchValidationResult::equal(Self, Self) -> Bool
+pub fn BatchValidationResult::not_equal(Self, Self) -> Bool
+pub fn BatchValidationResult::to_repr(Self) -> @debug.Repr
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Board {
   width : Int32
@@ -81,6 +227,20 @@ pub(all) struct Board {
 pub fn Board::equal(Self, Self) -> Bool
 pub fn Board::not_equal(Self, Self) -> Bool
 pub fn Board::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BoardAssignment {
+  stock_id : String
+  stock_kind : StockKind
+  effective_rules : CutRules
+  assigned_part_ids : Array[String]
+  cut_plan : CutPlan
+  recovered_remnants : Array[StockItem]
+  scrap_records : Array[ScrapRecord]
+}
+pub fn BoardAssignment::equal(Self, Self) -> Bool
+pub fn BoardAssignment::not_equal(Self, Self) -> Bool
+pub fn BoardAssignment::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Cut {
@@ -177,6 +337,72 @@ pub fn CutTree::single_remnant(Rect) -> Self
 pub fn CutTree::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
+pub(all) enum GrainDirection {
+  NoGrain
+  HorizontalGrain
+  VerticalGrain
+}
+pub fn GrainDirection::equal(Self, Self) -> Bool
+pub fn GrainDirection::not_equal(Self, Self) -> Bool
+pub fn GrainDirection::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Inventory {
+  items : Array[StockItem]
+}
+pub fn Inventory::add_new_board(Self, StockItem) -> Result[Unit, BatchValidationIssue]
+pub fn Inventory::add_remnant(Self, StockItem) -> Result[Unit, BatchValidationIssue]
+pub fn Inventory::available_area(Self) -> Int64?
+pub fn Inventory::available_items(Self) -> Array[StockItem]
+pub fn Inventory::clone(Self) -> Self
+pub fn Inventory::commit_batch(Self, Array[StockItem], BatchOrder, MultiBoardPlan, Self) -> BatchValidationResult
+pub fn Inventory::equal(Self, Self) -> Bool
+pub fn Inventory::filter_compatible(Self, String, Int32, GrainDirection, Int32, Int32, Bool) -> Array[StockItem]
+pub fn Inventory::get(Self, String) -> StockItem?
+pub fn Inventory::new() -> Self
+pub fn Inventory::not_equal(Self, Self) -> Bool
+pub fn Inventory::to_repr(Self) -> @debug.Repr
+pub fn Inventory::trace_lineage(Self, String) -> Result[Array[String], BatchValidationIssue]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum InventoryEvent {
+  AddedNewBoard(String, Int64)
+  ConsumedStock(String, String, Int64)
+  RecoveredRemnant(String, String, String, Int32, Int64)
+  ScrappedRemnant(String, String, Int32, Int64)
+}
+pub fn InventoryEvent::equal(Self, Self) -> Bool
+pub fn InventoryEvent::not_equal(Self, Self) -> Bool
+pub fn InventoryEvent::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MultiBoardPlan {
+  batch_id : String
+  stock_strategy : StockSelectionStrategy
+  cut_strategy : PlanStrategy
+  status : PlanStatus
+  assignments : Array[BoardAssignment]
+  unplaced_part_ids : Array[String]
+  events : Array[InventoryEvent]
+  stats : BatchStats
+  input_issues : Array[BatchValidationIssue]
+}
+pub fn MultiBoardPlan::equal(Self, Self) -> Bool
+pub fn MultiBoardPlan::not_equal(Self, Self) -> Bool
+pub fn MultiBoardPlan::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OrderPart {
+  part : Part
+  material : String
+  thickness : Int32
+  grain : GrainDirection
+}
+pub fn OrderPart::equal(Self, Self) -> Bool
+pub fn OrderPart::not_equal(Self, Self) -> Bool
+pub fn OrderPart::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Part {
   id : String
   width : Int32
@@ -226,6 +452,18 @@ pub fn PlanStrategy::not_equal(Self, Self) -> Bool
 pub fn PlanStrategy::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
+pub(all) struct RecoveryRules {
+  min_width : Int32
+  min_height : Int32
+  min_area : Int64
+  allow_swap_dimensions : Bool
+}
+pub fn RecoveryRules::equal(Self, Self) -> Bool
+pub fn RecoveryRules::not_equal(Self, Self) -> Bool
+pub fn RecoveryRules::strict(Int32, Int32, Int64) -> Self
+pub fn RecoveryRules::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Rect {
   x : Int32
   y : Int32
@@ -235,6 +473,101 @@ pub(all) struct Rect {
 pub fn Rect::equal(Self, Self) -> Bool
 pub fn Rect::not_equal(Self, Self) -> Bool
 pub fn Rect::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RemnantTrimPolicy {
+  NoRetrim
+  ExplicitRetrim(Int32, Int32, Int32, Int32)
+}
+pub fn RemnantTrimPolicy::equal(Self, Self) -> Bool
+pub fn RemnantTrimPolicy::not_equal(Self, Self) -> Bool
+pub fn RemnantTrimPolicy::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScrapRecord {
+  stock_id : String
+  node_id : Int32
+  rect : Rect
+  area : Int64
+}
+pub fn ScrapRecord::equal(Self, Self) -> Bool
+pub fn ScrapRecord::not_equal(Self, Self) -> Bool
+pub fn ScrapRecord::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StockItem {
+  id : String
+  kind : StockKind
+  origin_board_id : String
+  source_batch_id : String
+  source_node_id : Int32?
+  parent_stock_id : String?
+  width : Int32
+  height : Int32
+  material : String
+  thickness : Int32
+  grain : GrainDirection
+  status : StockStatus
+  is_trimmed : Bool
+}
+pub fn StockItem::equal(Self, Self) -> Bool
+pub fn StockItem::new_board(String, Int32, Int32, String, Int32, grain? : GrainDirection, source_batch_id? : String) -> Self
+pub fn StockItem::new_remnant(String, Self, String, Int32, Int32, Int32) -> Self
+pub fn StockItem::not_equal(Self, Self) -> Bool
+pub fn StockItem::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StockKind {
+  NewBoard
+  ReusableRemnant
+}
+pub fn StockKind::equal(Self, Self) -> Bool
+pub fn StockKind::not_equal(Self, Self) -> Bool
+pub fn StockKind::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StockSelectionStrategy {
+  NewStockFirst
+  RemnantFirst
+  BestFit
+}
+pub fn StockSelectionStrategy::equal(Self, Self) -> Bool
+pub fn StockSelectionStrategy::not_equal(Self, Self) -> Bool
+pub fn StockSelectionStrategy::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StockStatus {
+  Available
+  Consumed
+  Scrapped
+}
+pub fn StockStatus::equal(Self, Self) -> Bool
+pub fn StockStatus::not_equal(Self, Self) -> Bool
+pub fn StockStatus::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StrategyComparisonEntry {
+  strategy_id : String
+  stock_strategy : StockSelectionStrategy
+  cut_strategy : PlanStrategy
+  plan : MultiBoardPlan
+  projected_inventory : Inventory
+  validation : BatchValidationResult
+}
+pub fn StrategyComparisonEntry::equal(Self, Self) -> Bool
+pub fn StrategyComparisonEntry::not_equal(Self, Self) -> Bool
+pub fn StrategyComparisonEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StrategyComparisonResult {
+  batch_id : String
+  entries : Array[StrategyComparisonEntry]
+  ranked_indices : Array[Int32]
+  best_index : Int32?
+}
+pub fn StrategyComparisonResult::equal(Self, Self) -> Bool
+pub fn StrategyComparisonResult::not_equal(Self, Self) -> Bool
+pub fn StrategyComparisonResult::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ValidationCode {
