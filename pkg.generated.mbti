@@ -1,0 +1,316 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "aa-11aa/panelsaw"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const MAX_DIMENSION : Int32 = 1_000_000
+
+pub const MAX_KERF : Int32 = 100_000
+
+pub const MAX_PARTS : Int32 = 10_000
+
+pub const MAX_TRIM : Int32 = 1_000_000
+
+pub fn board_area(Board) -> Int64
+
+pub fn compute_trim_loss(Board, Rect) -> Int64
+
+pub fn compute_usable_rect(Board, CutRules) -> Rect?
+
+pub fn empty_stats() -> PlanStats
+
+pub fn format_dir(CutDirection) -> String
+
+pub fn format_node_kind(CutNodeKind) -> String
+
+pub fn format_opt_int(Int32?) -> String
+
+pub fn format_plan_summary(CutPlan) -> String
+
+pub fn format_rect(Rect) -> String
+
+pub fn format_stats(PlanStats) -> String
+
+pub fn format_status(PlanStatus) -> String
+
+pub fn format_strategy(PlanStrategy) -> String
+
+pub fn format_strings(Array[String]) -> String
+
+pub fn make_issue(ValidationCode, String, String, String, step? : Int32?, node_id? : Int32?, parent_id? : Int32?, part_id? : String?) -> ValidationIssue
+
+pub fn part_area(Part) -> Int64
+
+pub fn plan_and_validate(Board, CutRules, Array[Part], PlanStrategy) -> (CutPlan, ValidationResult)
+
+pub fn plan_cuts(Board, CutRules, Array[Part], PlanStrategy) -> CutPlan
+
+pub fn plan_horizontal_first(Board, CutRules, Array[Part]) -> CutPlan
+
+pub fn plan_vertical_first(Board, CutRules, Array[Part]) -> CutPlan
+
+pub fn rect_area(Rect) -> Int64
+
+pub fn rect_contains(Rect, Rect) -> Bool
+
+pub fn rects_overlap(Rect, Rect) -> Bool
+
+pub fn validate_board(Board) -> Array[ValidationIssue]
+
+pub fn validate_parts(Array[Part]) -> Array[ValidationIssue]
+
+pub fn validate_plan(CutPlan, Array[Part]) -> ValidationResult
+
+pub fn validate_plan_against(Board, CutRules, Array[Part], CutPlan) -> ValidationResult
+
+pub fn validate_problem(Board, CutRules, Array[Part]) -> Array[ValidationIssue]
+
+pub fn validate_rules(Board, CutRules) -> Array[ValidationIssue]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Board {
+  width : Int32
+  height : Int32
+}
+pub fn Board::equal(Self, Self) -> Bool
+pub fn Board::not_equal(Self, Self) -> Bool
+pub fn Board::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Cut {
+  step : Int32
+  parent_id : Int32
+  direction : CutDirection
+  position : Int32
+  kerf : Int32
+  first_child_id : Int32
+  second_child_id : Int32
+  stage : Int32
+}
+pub fn Cut::equal(Self, Self) -> Bool
+pub fn Cut::not_equal(Self, Self) -> Bool
+pub fn Cut::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CutDirection {
+  Vertical
+  Horizontal
+}
+pub fn CutDirection::equal(Self, Self) -> Bool
+pub fn CutDirection::not_equal(Self, Self) -> Bool
+pub fn CutDirection::opposite(Self) -> Self
+pub fn CutDirection::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CutNode {
+  id : Int32
+  parent_id : Int32?
+  rect : Rect
+  kind : CutNodeKind
+  left_child_id : Int32?
+  right_child_id : Int32?
+}
+pub fn CutNode::equal(Self, Self) -> Bool
+pub fn CutNode::not_equal(Self, Self) -> Bool
+pub fn CutNode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CutNodeKind {
+  Internal(Int32)
+  FinishedPart(String, Bool)
+  Remnant
+}
+pub fn CutNodeKind::equal(Self, Self) -> Bool
+pub fn CutNodeKind::not_equal(Self, Self) -> Bool
+pub fn CutNodeKind::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CutPlan {
+  board : Board
+  rules : CutRules
+  strategy : PlanStrategy
+  status : PlanStatus
+  cuts : Array[Cut]
+  tree : CutTree
+  unplaced_part_ids : Array[String]
+  stats : PlanStats
+  input_issues : Array[ValidationIssue]
+}
+pub fn CutPlan::equal(Self, Self) -> Bool
+pub fn CutPlan::not_equal(Self, Self) -> Bool
+pub fn CutPlan::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CutRules {
+  kerf : Int32
+  trim_left : Int32
+  trim_right : Int32
+  trim_top : Int32
+  trim_bottom : Int32
+  max_stages : Int32
+}
+pub fn CutRules::equal(Self, Self) -> Bool
+pub fn CutRules::not_equal(Self, Self) -> Bool
+pub fn CutRules::simple(Int32, Int32) -> Self
+pub fn CutRules::to_repr(Self) -> @debug.Repr
+pub fn CutRules::uniform_trim(Int32, Int32, Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CutTree {
+  root_id : Int32
+  nodes : Array[CutNode]
+}
+pub fn CutTree::empty() -> Self
+pub fn CutTree::equal(Self, Self) -> Bool
+pub fn CutTree::find_node(Self, Int32) -> CutNode?
+pub fn CutTree::finished_part_nodes(Self) -> Array[CutNode]
+pub fn CutTree::internal_nodes(Self) -> Array[CutNode]
+pub fn CutTree::not_equal(Self, Self) -> Bool
+pub fn CutTree::remnant_nodes(Self) -> Array[CutNode]
+pub fn CutTree::single_remnant(Rect) -> Self
+pub fn CutTree::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Part {
+  id : String
+  width : Int32
+  height : Int32
+  allow_rotate : Bool
+}
+pub fn Part::equal(Self, Self) -> Bool
+pub fn Part::not_equal(Self, Self) -> Bool
+pub fn Part::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PlanStats {
+  board_area : Int64
+  usable_area : Int64
+  trim_loss : Int64
+  parts_area : Int64
+  kerf_loss : Int64
+  remnant_area : Int64
+  cut_count : Int32
+  stages_used : Int32
+  placed_part_count : Int32
+  remnant_count : Int32
+}
+pub fn PlanStats::equal(Self, Self) -> Bool
+pub fn PlanStats::not_equal(Self, Self) -> Bool
+pub fn PlanStats::to_repr(Self) -> @debug.Repr
+pub fn PlanStats::utilization(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PlanStatus {
+  Complete
+  Partial
+  InvalidInput
+  NoPlanFound
+}
+pub fn PlanStatus::equal(Self, Self) -> Bool
+pub fn PlanStatus::not_equal(Self, Self) -> Bool
+pub fn PlanStatus::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PlanStrategy {
+  VerticalFirst
+  HorizontalFirst
+}
+pub fn PlanStrategy::equal(Self, Self) -> Bool
+pub fn PlanStrategy::not_equal(Self, Self) -> Bool
+pub fn PlanStrategy::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rect {
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+pub fn Rect::equal(Self, Self) -> Bool
+pub fn Rect::not_equal(Self, Self) -> Bool
+pub fn Rect::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValidationCode {
+  InvalidBoardDimension
+  DimensionOverflow
+  InvalidPartDimension
+  EmptyPartId
+  DuplicatePartId
+  EmptyPartsList
+  TooManyParts
+  InvalidKerf
+  InvalidTrim
+  EmptyUsableArea
+  InvalidMaxStages
+  BoardMismatch
+  RulesKerfMismatch
+  RulesTrimMismatch
+  RulesMaxStagesMismatch
+  InvalidPlanStatus
+  InvalidCutStepSequence
+  ParentNotFound
+  ParentAlreadyConsumed
+  DuplicateNodeId
+  InvalidCutPosition
+  KerfMismatch
+  KerfExceedsSpan
+  StageLimitExceeded
+  StageRegression
+  StageDirectionMismatch
+  InvalidStageNumber
+  TreeRootMismatch
+  TreeNodeMismatch
+  TreeOrphanNode
+  TreeMissingNode
+  TreeCutMismatch
+  UnknownPartId
+  DuplicatePartDelivery
+  IllegalRotation
+  PartDimensionMismatch
+  MissingPart
+  UnplacedListMismatch
+  OverlapDetected
+  OutOfBoundsRect
+  AreaConservationFailed
+  StatsMismatch
+}
+pub fn ValidationCode::equal(Self, Self) -> Bool
+pub fn ValidationCode::not_equal(Self, Self) -> Bool
+pub fn ValidationCode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ValidationIssue {
+  code : ValidationCode
+  step : Int32?
+  node_id : Int32?
+  parent_id : Int32?
+  part_id : String?
+  expected : String
+  actual : String
+  message : String
+}
+pub fn ValidationIssue::equal(Self, Self) -> Bool
+pub fn ValidationIssue::not_equal(Self, Self) -> Bool
+pub fn ValidationIssue::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ValidationResult {
+  is_valid : Bool
+  issues : Array[ValidationIssue]
+  recomputed_stats : PlanStats?
+  area_balance_error : Int64
+}
+pub fn ValidationResult::equal(Self, Self) -> Bool
+pub fn ValidationResult::not_equal(Self, Self) -> Bool
+pub fn ValidationResult::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits
