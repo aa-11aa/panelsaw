@@ -1,0 +1,10 @@
+import {
+  "aa-11aa/panelsaw" @lib,
+  "aa-11aa/panelsaw/protocol",
+  "aa-11aa/panelsaw/replay",
+  "aa-11aa/panelsaw/render",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"
