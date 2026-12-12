@@ -20,6 +20,12 @@ pub fn board_area(Board) -> Int64
 
 pub fn checked_add_i64(Int64, Int64) -> Int64?
 
+pub fn checked_add_many_i64(Array[Int64]) -> Int64?
+
+pub fn checked_mul_i64(Int64, Int64) -> Int64?
+
+pub fn checked_util_bps(Int64, Int64) -> Int64?
+
 pub fn classify_remnant(Rect, GrainDirection, RecoveryRules) -> Bool
 
 pub fn compare_strategies(Inventory, BatchOrder, strategy_pairs? : Array[(StockSelectionStrategy, PlanStrategy)]) -> StrategyComparisonResult

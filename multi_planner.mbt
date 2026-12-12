@@ -286,7 +286,10 @@ fn evaluate_stock_candidate(
             rect: node.rect,
             area,
           })
-          scrap_area_sum = scrap_area_sum + area
+          match checked_add_i64(scrap_area_sum, area) {
+            Some(next) => scrap_area_sum = next
+            None => return None
+          }
         }
       }
       Internal(_) => rewritten_nodes.push(node)
@@ -303,8 +306,15 @@ fn evaluate_stock_candidate(
 
   let s_area = stock_area(stock)
   let delivered = sub_plan.stats.parts_area
-  let util_bps = if s_area > 0L { delivered * 10_000L / s_area } else { 0L }
-  let loss = sub_plan.stats.kerf_loss + sub_plan.stats.trim_loss
+  let util_bps = match checked_util_bps(delivered, s_area) {
+    Some(v) => v
+    None => return None
+  }
+  let loss = match
+    checked_add_i64(sub_plan.stats.kerf_loss, sub_plan.stats.trim_loss) {
+    Some(v) => v
+    None => return None
+  }
 
   let assignment : BoardAssignment = {
     stock_id: stock.id,
@@ -383,6 +393,44 @@ fn sort_stock_candidates(
     }
   })
   out
+}
+
+///|
+fn make_invalid_batch_plan(
+  order : BatchOrder,
+  stock_strategy : StockSelectionStrategy,
+  cut_strategy : PlanStrategy,
+  issues : Array[BatchValidationIssue],
+) -> MultiBoardPlan {
+  {
+    batch_id: order.batch_id,
+    stock_strategy,
+    cut_strategy,
+    status: InvalidInput,
+    assignments: [],
+    unplaced_part_ids: order.parts.map(fn(op) { op.part.id }),
+    events: [],
+    stats: empty_batch_stats(),
+    input_issues: issues,
+  }
+}
+
+///|
+fn overflow_batch_plan(
+  order : BatchOrder,
+  stock_strategy : StockSelectionStrategy,
+  cut_strategy : PlanStrategy,
+  field : String,
+) -> MultiBoardPlan {
+  make_invalid_batch_plan(order, stock_strategy, cut_strategy, [
+    make_batch_issue(
+      ArithmeticOverflow,
+      "\{field} <= \{MAX_SAFE_AREA}",
+      "overflow",
+      "Checked Int64 accumulation overflowed on \{field}.",
+      batch_id=Some(order.batch_id),
+    ),
+  ])
 }
 
 ///|
@@ -521,11 +569,29 @@ pub fn plan_batch(
 
         match ev.stock.kind {
           NewBoard => {
-            consumed_new_area = consumed_new_area + s_area
+            match checked_add_i64(consumed_new_area, s_area) {
+              Some(next) => consumed_new_area = next
+              None =>
+                return (
+                  overflow_batch_plan(
+                    order, stock_strategy, cut_strategy, "consumed_new_board_area",
+                  ),
+                  inventory.clone(),
+                )
+            }
             consumed_new_cnt = consumed_new_cnt + 1
           }
           ReusableRemnant => {
-            consumed_rem_area = consumed_rem_area + s_area
+            match checked_add_i64(consumed_rem_area, s_area) {
+              Some(next) => consumed_rem_area = next
+              None =>
+                return (
+                  overflow_batch_plan(
+                    order, stock_strategy, cut_strategy, "consumed_remnant_area",
+                  ),
+                  inventory.clone(),
+                )
+            }
             consumed_rem_cnt = consumed_rem_cnt + 1
           }
         }
@@ -546,20 +612,70 @@ pub fn plan_batch(
               r_area,
             ),
           )
-          recovered_sum = recovered_sum + r_area
+          match checked_add_i64(recovered_sum, r_area) {
+            Some(next) => recovered_sum = next
+            None =>
+              return (
+                overflow_batch_plan(
+                  order, stock_strategy, cut_strategy, "recovered_remnant_area",
+                ),
+                inventory.clone(),
+              )
+          }
         }
 
         for sc in ev.assignment.scrap_records {
           events.push(
             ScrappedRemnant(ev.stock.id, order.batch_id, sc.node_id, sc.area),
           )
-          scrap_sum = scrap_sum + sc.area
+          match checked_add_i64(scrap_sum, sc.area) {
+            Some(next) => scrap_sum = next
+            None =>
+              return (
+                overflow_batch_plan(
+                  order, stock_strategy, cut_strategy, "scrap_area",
+                ),
+                inventory.clone(),
+              )
+          }
         }
 
-        delivered_area = delivered_area +
-          ev.assignment.cut_plan.stats.parts_area
-        kerf_sum = kerf_sum + ev.assignment.cut_plan.stats.kerf_loss
-        trim_sum = trim_sum + ev.assignment.cut_plan.stats.trim_loss
+        match
+          checked_add_i64(
+            delivered_area,
+            ev.assignment.cut_plan.stats.parts_area,
+          ) {
+          Some(next) => delivered_area = next
+          None =>
+            return (
+              overflow_batch_plan(
+                order, stock_strategy, cut_strategy, "delivered_parts_area",
+              ),
+              inventory.clone(),
+            )
+        }
+        match
+          checked_add_i64(kerf_sum, ev.assignment.cut_plan.stats.kerf_loss) {
+          Some(next) => kerf_sum = next
+          None =>
+            return (
+              overflow_batch_plan(
+                order, stock_strategy, cut_strategy, "kerf_loss",
+              ),
+              inventory.clone(),
+            )
+        }
+        match
+          checked_add_i64(trim_sum, ev.assignment.cut_plan.stats.trim_loss) {
+          Some(next) => trim_sum = next
+          None =>
+            return (
+              overflow_batch_plan(
+                order, stock_strategy, cut_strategy, "trim_loss",
+              ),
+              inventory.clone(),
+            )
+        }
         total_cuts = total_cuts + ev.assignment.cut_plan.stats.cut_count
         delivered_cnt = delivered_cnt + ev.assignment.assigned_part_ids.length()
         assignments.push(ev.assignment)
@@ -583,7 +699,13 @@ pub fn plan_batch(
   let unplaced_ids = remaining.map(fn(op) { op.part.id })
   let closing_area = match working.available_area() {
     Some(a) => a
-    None => 0L
+    None =>
+      return (
+        overflow_batch_plan(
+          order, stock_strategy, cut_strategy, "closing_available_area",
+        ),
+        inventory.clone(),
+      )
   }
   let status = if delivered_cnt == 0 {
     NoPlanFound

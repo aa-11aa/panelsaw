@@ -1014,3 +1014,87 @@ test "phase2.1 inventory integrity: all 8 double-counting and source-conflict co
   }
   assert_eq(inv7.items.length(), 1)
 }
+
+///|
+test "phase2.1 overflow protection: MAX_SAFE_AREA boundaries, negatives, multi-term sum, util scaling, rollback" {
+  let limit = @panelsaw.MAX_SAFE_AREA
+  // Exact boundary
+  assert_eq(@panelsaw.checked_add_i64(limit, 0L), Some(limit))
+  assert_eq(@panelsaw.checked_add_i64(limit - 1L, 1L), Some(limit))
+  assert_eq(@panelsaw.checked_mul_i64(limit, 1L), Some(limit))
+  assert_eq(@panelsaw.checked_mul_i64(0L, limit), Some(0L))
+
+  // MAX_SAFE_AREA + 1
+  assert_eq(@panelsaw.checked_add_i64(limit, 1L), None)
+  assert_eq(@panelsaw.checked_add_i64(limit + 1L, 0L), None)
+  assert_eq(@panelsaw.checked_mul_i64(limit, 2L), None)
+
+  // Illegal negative areas
+  assert_eq(@panelsaw.checked_add_i64(-1L, 10L), None)
+  assert_eq(@panelsaw.checked_add_i64(10L, -1L), None)
+  assert_eq(@panelsaw.checked_mul_i64(-1L, 10L), None)
+  assert_eq(@panelsaw.checked_util_bps(-1L, 100L), None)
+  assert_eq(@panelsaw.checked_util_bps(10L, 0L), None)
+  assert_eq(@panelsaw.checked_util_bps(101L, 100L), None)
+
+  // Multi-term accumulation overflow vs exact fit
+  assert_eq(
+    @panelsaw.checked_add_many_i64([
+      3_000_000_000_000_000_000L, 3_000_000_000_000_000_000L, 3_000_000_000_000_000_000L,
+    ]),
+    Some(limit),
+  )
+  assert_eq(
+    @panelsaw.checked_add_many_i64([
+      3_000_000_000_000_000_000L, 3_000_000_000_000_000_000L, 3_000_000_000_000_000_001L,
+    ]),
+    None,
+  )
+
+  // Utilization scaling: valid 10^12 mm^2 board works; intermediate scaling overflow returns None
+  assert_eq(
+    @panelsaw.checked_util_bps(500_000_000_000L, 1_000_000_000_000L),
+    Some(5000L),
+  )
+  assert_eq(@panelsaw.checked_util_bps(limit, limit), None)
+
+  // Failed overflow-limit order leaves original inventory completely unchanged
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let inv_before = inv.clone()
+  let bad_order : @panelsaw.BatchOrder = {
+    batch_id: "OVF-1",
+    parts: [
+      {
+        part: { id: "P1", width: 500, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: {
+      min_width: 100,
+      min_height: 100,
+      min_area: limit + 1L,
+      allow_swap_dimensions: false,
+    },
+  }
+  let (bad_plan, bad_close) = @panelsaw.plan_batch(
+    inv,
+    bad_order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(bad_plan.status, InvalidInput)
+  assert_eq(bad_plan.input_issues[0].code, InvalidRecoveryRules)
+  let commit_res = inv.commit_batch([], bad_order, bad_plan, bad_close)
+  assert_false(commit_res.is_valid)
+  assert_eq(inv, inv_before)
+}

@@ -16,6 +16,48 @@ pub fn checked_add_i64(a : Int64, b : Int64) -> Int64? {
 }
 
 ///|
+/// Overflow-safe summation over an array of non-negative Int64 values.
+pub fn checked_add_many_i64(values : Array[Int64]) -> Int64? {
+  let mut acc = 0L
+  for v in values {
+    match checked_add_i64(acc, v) {
+      Some(next) => acc = next
+      None => return None
+    }
+  }
+  Some(acc)
+}
+
+///|
+/// Overflow-safe multiplication for non-negative Int64 quantities.
+/// Returns None if either operand is negative or the product exceeds MAX_SAFE_AREA.
+pub fn checked_mul_i64(a : Int64, b : Int64) -> Int64? {
+  if a < 0L || b < 0L || a > MAX_SAFE_AREA || b > MAX_SAFE_AREA {
+    return None
+  }
+  if a == 0L || b == 0L {
+    return Some(0L)
+  }
+  if a > MAX_SAFE_AREA / b {
+    return None
+  }
+  Some(a * b)
+}
+
+///|
+/// Overflow-safe integer utilization in basis points [0, 10_000]: floor(delivered * 10_000 / total).
+/// Returns None on negative inputs, non-positive total, delivered > total, or intermediate overflow.
+pub fn checked_util_bps(delivered : Int64, total : Int64) -> Int64? {
+  if delivered < 0L || total <= 0L || delivered > total {
+    return None
+  }
+  match checked_mul_i64(delivered, 10_000L) {
+    Some(scaled) => Some(scaled / total)
+    None => None
+  }
+}
+
+///|
 /// Exact area of a StockItem in mm^2 (promoted to Int64 before multiplication).
 pub fn stock_area(item : StockItem) -> Int64 {
   item.width.to_int64() * item.height.to_int64()
