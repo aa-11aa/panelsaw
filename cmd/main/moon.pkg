@@ -1,0 +1,6 @@
+import {
+  "aa-11aa/panelsaw",
+  "moonbitlang/core/debug",
+}
+
+pkgtype(kind: "executable")
