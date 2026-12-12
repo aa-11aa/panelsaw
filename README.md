@@ -41,4 +41,4 @@ moon run --target wasm cmd/main
 
 ## License
 
-Apache-2.0
+MIT
