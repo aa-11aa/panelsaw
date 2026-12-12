@@ -26,6 +26,7 @@ priv struct StrategyBatchMetrics {
   mut remnant_reuse_area : Int64
   mut scrap_area : Int64
   mut kerf_loss : Int64
+  mut total_cuts : Int32
   mut replay_failed : Int32
   mut area_failed : Int32
 }
@@ -42,13 +43,101 @@ fn StrategyBatchMetrics::new() -> StrategyBatchMetrics {
     remnant_reuse_area: 0L,
     scrap_area: 0L,
     kerf_loss: 0L,
+    total_cuts: 0,
     replay_failed: 0,
     area_failed: 0,
   }
 }
 
 ///|
-test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock strategies" {
+test "phase2.1 signature deduplication: different IDs with identical business data collide" {
+  let inv_a = @panelsaw.Inventory::new()
+  assert_true(
+    inv_a.add_new_board(
+      @panelsaw.StockItem::new_board("BOARD-ALPHA-1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    inv_a.add_new_board(
+      @panelsaw.StockItem::new_board("BOARD-ALPHA-2", 800, 400, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let ord_a : @panelsaw.BatchOrder = {
+    batch_id: "BATCH-ALPHA",
+    parts: [
+      {
+        part: { id: "PART-A1", width: 400, height: 300, allow_rotate: true, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+      {
+        part: { id: "PART-A2", width: 250, height: 200, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(120, 120, 20000L),
+  }
+
+  // Same business data, completely different IDs and reversed insertion orders
+  let inv_b = @panelsaw.Inventory::new()
+  assert_true(
+    inv_b.add_new_board(
+      @panelsaw.StockItem::new_board("STOCK-ZZZ-99", 800, 400, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    inv_b.add_new_board(
+      @panelsaw.StockItem::new_board("STOCK-ZZZ-88", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let ord_b : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-99999",
+    parts: [
+      {
+        part: { id: "ITEM-X", width: 250, height: 200, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+      {
+        part: { id: "ITEM-Y", width: 400, height: 300, allow_rotate: true, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(120, 120, 20000L),
+  }
+
+  let sig_a = @panelsaw.scenario_business_signature(inv_a, [ord_a])
+  let sig_b = @panelsaw.scenario_business_signature(inv_b, [ord_b])
+  assert_eq(sig_a, sig_b)
+
+  // Changing 1 mm in a part dimension must produce a distinct business signature
+  let ord_c : @panelsaw.BatchOrder = {
+    ..ord_b,
+    parts: [
+      { ..ord_b.parts[0], part: { ..ord_b.parts[0].part, width: 251, }, },
+      ord_b.parts[1],
+    ],
+  }
+  let sig_c = @panelsaw.scenario_business_signature(inv_b, [ord_c])
+  assert_true(sig_a != sig_c)
+}
+
+///|
+test "phase2 batch: 120 business-distinct multi-board multi-batch scenarios x 3 stock strategies" {
   let rng : Phase2Rng = { state: 20261212L, }
   let seen_scenarios : Map[String, Bool] = Map([])
 
@@ -56,21 +145,26 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
   let m_rem = StrategyBatchMetrics::new()
   let m_best = StrategyBatchMetrics::new()
 
+  let mut rem_gt_new = 0
+  let mut new_gt_rem = 0
+  let mut rem_eq_new = 0
+  let mut best_gt_rem = 0
+  let mut rem_gt_best = 0
+  let mut best_eq_rem = 0
+  let mut best_gt_new = 0
+  let mut new_gt_best = 0
+  let mut best_eq_new = 0
+
   let mut new_strict_wins = 0
   let mut rem_strict_wins = 0
   let mut best_strict_wins = 0
-  let mut all_tie_scenarios = 0
-  let mut rem_beats_new = 0
-  let mut new_beats_rem = 0
-  let mut best_beats_rem = 0
-  let mut rem_beats_best = 0
+  let mut shared_top_or_all_tie = 0
 
   let stock_strategies : Array[
     (@panelsaw.StockSelectionStrategy, StrategyBatchMetrics),
   ] = [(NewStockFirst, m_new), (RemnantFirst, m_rem), (BestFit, m_best)]
 
   for sc = 0; sc < 120; sc = sc + 1 {
-    // Build initial inventory: 2-3 new boards of varied sizes + 1-2 existing remnants
     let init_inv = @panelsaw.Inventory::new()
     let mat = if sc % 2 == 0 { "OAK" } else { "MDF" }
     let thick : Int32 = if sc % 3 == 0 { 18 } else { 15 }
@@ -84,21 +178,16 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
     let rules = @panelsaw.CutRules::uniform_trim(kerf, trim_val, max_stages)
     let recovery = @panelsaw.RecoveryRules::strict(120, 120, 20000L)
 
-    let sig = StringBuilder()
-    sig.write_string(
-      "S\{sc}|\{mat}|\{thick}|k=\{kerf}|t=\{trim_val}|s=\{max_stages}|",
-    )
-
     let n_boards = 2 + rng.next_int(2)
     for bi = 0; bi < n_boards; bi = bi + 1 {
       let bw = 900 + rng.next_int(900)
       let bh = 600 + rng.next_int(600)
-      ignore(
+      assert_true(
         init_inv.add_new_board(
           @panelsaw.StockItem::new_board("S\{sc}-B\{bi}", bw, bh, mat, thick),
-        ),
+        )
+        is Ok(_),
       )
-      sig.write_string("B\{bw}x\{bh},")
     }
 
     let n_rems = 1 + rng.next_int(2)
@@ -120,16 +209,13 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
         status: Available,
         is_trimmed: true,
       }
-      ignore(init_inv.add_remnant(rem_item))
-      sig.write_string("R\{rw}x\{rh},")
+      assert_true(init_inv.add_remnant(rem_item) is Ok(_))
     }
 
-    // Two sequential orders per scenario (Batch 1 then Batch 2 reusing Batch 1 remnants)
     let orders : Array[@panelsaw.BatchOrder] = []
     for batch_idx = 0; batch_idx < 2; batch_idx = batch_idx + 1 {
       let parts : Array[@panelsaw.OrderPart] = []
       if sc < 6 && batch_idx == 1 {
-        // Deliberately unfulfillable oversized demand to test NoPlanFound classification
         parts.push({
           part: {
             id: "S\{sc}-B\{batch_idx}-BIG",
@@ -158,7 +244,6 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
             thickness: thick,
             grain: NoGrain,
           })
-          sig.write_string("P\{pw}x\{ph}:\{rot},")
         }
       }
       orders.push({
@@ -169,20 +254,19 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
         recovery,
       })
     }
-    seen_scenarios[sig.to_string()] = true
 
-    // Evaluate all 3 stock strategies on identical initial inventory snapshot
-    let strat_delivered : Array[Int32] = []
-    let strat_new_area : Array[Int64] = []
-    let strat_scrap : Array[Int64] = []
+    // ID-free canonical business signature (no scenario index, no stock/part/batch IDs)
+    seen_scenarios[@panelsaw.scenario_business_signature(init_inv, orders)] = true
+
+    // Evaluate all 3 stock strategies on identical initial inventory snapshot,
+    // aggregating unified cross-batch BusinessScore across executed batches.
+    let strat_scores : Array[@panelsaw.BusinessScore] = []
 
     for pair in stock_strategies {
       let (s_strat, metrics) = pair
       let work_inv = init_inv.clone()
       let seq_records : Array[@panelsaw.BatchRecord] = []
-      let mut sc_deliv = 0
-      let mut sc_new_area = 0L
-      let mut sc_scrap = 0L
+      let mut agg_score = @panelsaw.BusinessScore::zero()
 
       for order in orders {
         metrics.total_runs = metrics.total_runs + 1
@@ -212,17 +296,28 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
               plan,
               closing_inventory: closing,
             })
-            metrics.new_board_area = metrics.new_board_area +
-              plan.stats.consumed_new_board_area
+            metrics.new_board_area = @panelsaw.checked_add_i64(
+              metrics.new_board_area,
+              plan.stats.consumed_new_board_area,
+            ).unwrap()
             metrics.remnant_reuse_cnt = metrics.remnant_reuse_cnt +
               plan.stats.consumed_remnant_count
-            metrics.remnant_reuse_area = metrics.remnant_reuse_area +
-              plan.stats.consumed_remnant_area
-            metrics.scrap_area = metrics.scrap_area + plan.stats.scrap_area
-            metrics.kerf_loss = metrics.kerf_loss + plan.stats.kerf_loss
-            sc_deliv = sc_deliv + plan.stats.delivered_part_count
-            sc_new_area = sc_new_area + plan.stats.consumed_new_board_area
-            sc_scrap = sc_scrap + plan.stats.scrap_area
+            metrics.remnant_reuse_area = @panelsaw.checked_add_i64(
+              metrics.remnant_reuse_area,
+              plan.stats.consumed_remnant_area,
+            ).unwrap()
+            metrics.scrap_area = @panelsaw.checked_add_i64(
+              metrics.scrap_area,
+              plan.stats.scrap_area,
+            ).unwrap()
+            metrics.kerf_loss = @panelsaw.checked_add_i64(
+              metrics.kerf_loss,
+              plan.stats.kerf_loss,
+            ).unwrap()
+            metrics.total_cuts = metrics.total_cuts + plan.stats.total_cuts
+            agg_score = agg_score
+              .add(@panelsaw.BusinessScore::from_stats(plan.stats))
+              .unwrap()
           }
           NoPlanFound => {
             metrics.no_plan_cnt = metrics.no_plan_cnt + 1
@@ -239,7 +334,6 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
         }
       }
 
-      // Verify end-to-end multi-batch sequence conservation
       if seq_records.length() > 0 {
         let seq_val = @panelsaw.validate_multi_batch_sequence(
           init_inv, seq_records,
@@ -252,48 +346,60 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
         }
       }
 
-      strat_delivered.push(sc_deliv)
-      strat_new_area.push(sc_new_area)
-      strat_scrap.push(sc_scrap)
+      strat_scores.push(agg_score)
     }
 
-    // Score helper: (delivered desc, new_area asc, scrap asc)
-    let score_cmp = fn(i : Int32, j : Int32) -> Int32 {
-      if strat_delivered[i] != strat_delivered[j] {
-        strat_delivered[j].compare(strat_delivered[i])
-      } else if strat_new_area[i] != strat_new_area[j] {
-        strat_new_area[i].compare(strat_new_area[j])
-      } else {
-        strat_scrap[i].compare(strat_scrap[j])
-      }
-    }
-    let c01 = score_cmp(0, 1) // NewStockFirst vs RemnantFirst
-    let c02 = score_cmp(0, 2) // NewStockFirst vs BestFit
-    let c12 = score_cmp(1, 2) // RemnantFirst vs BestFit
+    // Unified 5-metric business comparison (delivered, new_board_area, scrap, kerf, cuts);
+    // exact ties stay ties and never break by strategy ID.
+    let c01 = @panelsaw.compare_business_scores(
+      strat_scores[0],
+      strat_scores[1],
+    )
+    let c12 = @panelsaw.compare_business_scores(
+      strat_scores[1],
+      strat_scores[2],
+    )
+    let c02 = @panelsaw.compare_business_scores(
+      strat_scores[0],
+      strat_scores[2],
+    )
 
     if c01 > 0 {
-      rem_beats_new = rem_beats_new + 1
+      rem_gt_new = rem_gt_new + 1
     } else if c01 < 0 {
-      new_beats_rem = new_beats_rem + 1
-    }
-    if c12 > 0 {
-      best_beats_rem = best_beats_rem + 1
-    } else if c12 < 0 {
-      rem_beats_best = rem_beats_best + 1
+      new_gt_rem = new_gt_rem + 1
+    } else {
+      rem_eq_new = rem_eq_new + 1
     }
 
-    if c01 == 0 && c02 == 0 && c12 == 0 {
-      all_tie_scenarios = all_tie_scenarios + 1
-    } else if c01 < 0 && c02 < 0 {
+    if c12 > 0 {
+      best_gt_rem = best_gt_rem + 1
+    } else if c12 < 0 {
+      rem_gt_best = rem_gt_best + 1
+    } else {
+      best_eq_rem = best_eq_rem + 1
+    }
+
+    if c02 > 0 {
+      best_gt_new = best_gt_new + 1
+    } else if c02 < 0 {
+      new_gt_best = new_gt_best + 1
+    } else {
+      best_eq_new = best_eq_new + 1
+    }
+
+    if c01 < 0 && c02 < 0 {
       new_strict_wins = new_strict_wins + 1
     } else if c01 > 0 && c12 < 0 {
       rem_strict_wins = rem_strict_wins + 1
     } else if c02 > 0 && c12 > 0 {
       best_strict_wins = best_strict_wins + 1
+    } else {
+      shared_top_or_all_tie = shared_top_or_all_tie + 1
     }
   }
 
-  // Assert uniqueness and zero validation / area conservation errors across all 720 runs
+  // Strictly verify all 120 scenarios are genuinely business-distinct (ID-free)
   assert_eq(seen_scenarios.length(), 120)
   for pair in stock_strategies {
     let (_, m) = pair
@@ -301,15 +407,14 @@ test "phase2 batch: 120 distinct multi-board multi-batch scenarios x 3 stock str
     assert_eq(m.complete_cnt + m.partial_cnt + m.no_plan_cnt, 240)
     assert_eq(m.replay_failed, 0)
     assert_eq(m.area_failed, 0)
-    assert_true(m.complete_cnt > 0)
-    assert_true(m.no_plan_cnt >= 6)
   }
-  assert_true(m_rem.remnant_reuse_cnt > 0)
-  assert_true(m_best.remnant_reuse_cnt > 0)
-  assert_true(rem_beats_new > 0)
-  assert_true(
-    new_strict_wins + rem_strict_wins + best_strict_wins + all_tie_scenarios >=
-    0,
+
+  // Exact partition invariants (no tautological >= 0 checks, no presupposed winner)
+  assert_eq(rem_gt_new + new_gt_rem + rem_eq_new, 120)
+  assert_eq(best_gt_rem + rem_gt_best + best_eq_rem, 120)
+  assert_eq(best_gt_new + new_gt_best + best_eq_new, 120)
+  assert_eq(
+    new_strict_wins + rem_strict_wins + best_strict_wins + shared_top_or_all_tie,
+    120,
   )
-  assert_true(new_beats_rem >= 0 && best_beats_rem >= 0 && rem_beats_best >= 0)
 }

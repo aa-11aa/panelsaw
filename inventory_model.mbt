@@ -404,6 +404,24 @@ pub extend Inventory with Eq::{equal, not_equal}
 pub extend Inventory with @debug.Debug::{to_repr}
 
 ///|
+/// Unified business performance metrics for single-batch and cross-batch strategy comparison.
+/// Cross-batch aggregation sums each component across all executed batches in a scenario.
+#derive(Eq, Debug)
+pub(all) struct BusinessScore {
+  delivered_part_count : Int32
+  consumed_new_board_area : Int64
+  scrap_area : Int64
+  kerf_loss : Int64
+  total_cuts : Int32
+}
+
+///|
+pub extend BusinessScore with Eq::{equal, not_equal}
+
+///|
+pub extend BusinessScore with @debug.Debug::{to_repr}
+
+///|
 /// Record of one strategy evaluation during deterministic multi-strategy comparison.
 #derive(Eq, Debug)
 pub(all) struct StrategyComparisonEntry {

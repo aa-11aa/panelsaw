@@ -28,6 +28,8 @@ pub fn checked_util_bps(Int64, Int64) -> Int64?
 
 pub fn classify_remnant(Rect, GrainDirection, RecoveryRules) -> Bool
 
+pub fn compare_business_scores(BusinessScore, BusinessScore) -> Int32
+
 pub fn compare_strategies(Inventory, BatchOrder, strategy_pairs? : Array[(StockSelectionStrategy, PlanStrategy)]) -> StrategyComparisonResult
 
 pub fn compare_strategies_with_additions(Inventory, Array[StockItem], BatchOrder, strategy_pairs? : Array[(StockSelectionStrategy, PlanStrategy)]) -> StrategyComparisonResult
@@ -91,6 +93,8 @@ pub fn rect_area(Rect) -> Int64
 pub fn rect_contains(Rect, Rect) -> Bool
 
 pub fn rects_overlap(Rect, Rect) -> Bool
+
+pub fn scenario_business_signature(Inventory, Array[BatchOrder]) -> String
 
 pub fn stock_area(StockItem) -> Int64
 
@@ -257,6 +261,21 @@ pub(all) struct BoardAssignment {
 pub fn BoardAssignment::equal(Self, Self) -> Bool
 pub fn BoardAssignment::not_equal(Self, Self) -> Bool
 pub fn BoardAssignment::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BusinessScore {
+  delivered_part_count : Int32
+  consumed_new_board_area : Int64
+  scrap_area : Int64
+  kerf_loss : Int64
+  total_cuts : Int32
+}
+pub fn BusinessScore::add(Self, Self) -> Self?
+pub fn BusinessScore::equal(Self, Self) -> Bool
+pub fn BusinessScore::from_stats(BatchStats) -> Self
+pub fn BusinessScore::not_equal(Self, Self) -> Bool
+pub fn BusinessScore::to_repr(Self) -> @debug.Repr
+pub fn BusinessScore::zero() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Cut {

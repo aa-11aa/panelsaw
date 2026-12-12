@@ -824,14 +824,142 @@ pub fn plan_batch(
 }
 
 ///|
-/// Deterministic comparison comparator across two StrategyComparisonEntry outcomes.
+/// Extract a BusinessScore from a BatchStats record.
+pub fn BusinessScore::from_stats(stats : BatchStats) -> BusinessScore {
+  {
+    delivered_part_count: stats.delivered_part_count,
+    consumed_new_board_area: stats.consumed_new_board_area,
+    scrap_area: stats.scrap_area,
+    kerf_loss: stats.kerf_loss,
+    total_cuts: stats.total_cuts,
+  }
+}
+
+///|
+/// Construct a zero BusinessScore accumulator for cross-batch summation.
+pub fn BusinessScore::zero() -> BusinessScore {
+  {
+    delivered_part_count: 0,
+    consumed_new_board_area: 0L,
+    scrap_area: 0L,
+    kerf_loss: 0L,
+    total_cuts: 0,
+  }
+}
+
+///|
+/// Overflow-safe component-wise addition of two BusinessScore records across batches.
+pub fn BusinessScore::add(
+  self : BusinessScore,
+  other : BusinessScore,
+) -> BusinessScore? {
+  let new_a = match
+    checked_add_i64(self.consumed_new_board_area, other.consumed_new_board_area) {
+    Some(v) => v
+    None => return None
+  }
+  let scr_a = match checked_add_i64(self.scrap_area, other.scrap_area) {
+    Some(v) => v
+    None => return None
+  }
+  let krf_a = match checked_add_i64(self.kerf_loss, other.kerf_loss) {
+    Some(v) => v
+    None => return None
+  }
+  Some({
+    delivered_part_count: self.delivered_part_count + other.delivered_part_count,
+    consumed_new_board_area: new_a,
+    scrap_area: scr_a,
+    kerf_loss: krf_a,
+    total_cuts: self.total_cuts + other.total_cuts,
+  })
+}
+
+///|
+/// Unified business-metric comparator (<0 means `a` is better, >0 means `b` is better, 0 means business tie).
 /// Priority order:
-/// 1. More delivered parts (incomplete solutions cannot win via utilization).
+/// 1. More delivered parts (incomplete solutions cannot beat complete solutions via utilization).
 /// 2. Less new stock board area consumed.
 /// 3. Less unrecoverable scrap area.
 /// 4. Less kerf loss.
 /// 5. Fewer total cuts.
-/// 6. Stable strategy_id lexicographical tie-breaker.
+///
+/// Returns 0 when all five business metrics are identical; never uses strategy ID to declare a win.
+pub fn compare_business_scores(a : BusinessScore, b : BusinessScore) -> Int32 {
+  if a.delivered_part_count != b.delivered_part_count {
+    return b.delivered_part_count.compare(a.delivered_part_count)
+  }
+  if a.consumed_new_board_area != b.consumed_new_board_area {
+    return a.consumed_new_board_area.compare(b.consumed_new_board_area)
+  }
+  if a.scrap_area != b.scrap_area {
+    return a.scrap_area.compare(b.scrap_area)
+  }
+  if a.kerf_loss != b.kerf_loss {
+    return a.kerf_loss.compare(b.kerf_loss)
+  }
+  if a.total_cuts != b.total_cuts {
+    return a.total_cuts.compare(b.total_cuts)
+  }
+  0
+}
+
+///|
+/// Compute a canonical, ID-free business signature for a multi-board, multi-batch scenario.
+/// Excludes all scenario numbers, stock IDs, board IDs, batch IDs, and part IDs so two
+/// scenarios with identical business data always produce the exact same signature.
+pub fn scenario_business_signature(
+  inventory : Inventory,
+  orders : Array[BatchOrder],
+) -> String {
+  let stock_strs : Array[String] = []
+  for item in inventory.items {
+    stock_strs.push(
+      "\{@debug.to_string(item.kind)}:\{item.width}x\{item.height}:\{item.material}:\{item.thickness}:\{format_grain(item.grain)}:\{@debug.to_string(item.status)}:\{item.is_trimmed}",
+    )
+  }
+  stock_strs.sort_by(fn(a, b) { a.compare(b) })
+
+  let buf = StringBuilder()
+  buf.write_string("INV[")
+  for i = 0; i < stock_strs.length(); i = i + 1 {
+    if i > 0 {
+      buf.write_string(",")
+    }
+    buf.write_string(stock_strs[i])
+  }
+  buf.write_string("]|ORD[")
+  for oi = 0; oi < orders.length(); oi = oi + 1 {
+    if oi > 0 {
+      buf.write_string(";")
+    }
+    let ord = orders[oi]
+    let part_strs : Array[String] = []
+    for op in ord.parts {
+      part_strs.push(
+        "\{op.part.width}x\{op.part.height}:\{op.part.allow_rotate}:\{op.material}:\{op.thickness}:\{format_grain(op.grain)}",
+      )
+    }
+    part_strs.sort_by(fn(a, b) { a.compare(b) })
+    buf.write_string(
+      "r=(\{ord.rules.kerf},\{ord.rules.trim_left},\{ord.rules.trim_right},\{ord.rules.trim_top},\{ord.rules.trim_bottom},\{ord.rules.max_stages})|rt=\{@debug.to_string(ord.remnant_trim)}|rec=(\{ord.recovery.min_width},\{ord.recovery.min_height},\{ord.recovery.min_area},\{ord.recovery.allow_swap_dimensions})|p=(",
+    )
+    for pi = 0; pi < part_strs.length(); pi = pi + 1 {
+      if pi > 0 {
+        buf.write_string(",")
+      }
+      buf.write_string(part_strs[pi])
+    }
+    buf.write_string(")")
+  }
+  buf.write_string("]")
+  buf.to_string()
+}
+
+///|
+/// Deterministic comparison comparator across two StrategyComparisonEntry outcomes.
+/// Compares using `compare_business_scores` first; only breaks exact business ties
+/// deterministically using `strategy_id` for automatic winner selection.
 pub fn compare_strategy_entries(
   a : StrategyComparisonEntry,
   b : StrategyComparisonEntry,
@@ -844,25 +972,12 @@ pub fn compare_strategy_entries(
   if a_ok != b_ok {
     return if a_ok { -1 } else { 1 }
   }
-  if a.plan.stats.delivered_part_count != b.plan.stats.delivered_part_count {
-    return b.plan.stats.delivered_part_count.compare(
-      a.plan.stats.delivered_part_count,
-    )
-  }
-  if a.plan.stats.consumed_new_board_area !=
-    b.plan.stats.consumed_new_board_area {
-    return a.plan.stats.consumed_new_board_area.compare(
-      b.plan.stats.consumed_new_board_area,
-    )
-  }
-  if a.plan.stats.scrap_area != b.plan.stats.scrap_area {
-    return a.plan.stats.scrap_area.compare(b.plan.stats.scrap_area)
-  }
-  if a.plan.stats.kerf_loss != b.plan.stats.kerf_loss {
-    return a.plan.stats.kerf_loss.compare(b.plan.stats.kerf_loss)
-  }
-  if a.plan.stats.total_cuts != b.plan.stats.total_cuts {
-    return a.plan.stats.total_cuts.compare(b.plan.stats.total_cuts)
+  let biz = compare_business_scores(
+    BusinessScore::from_stats(a.plan.stats),
+    BusinessScore::from_stats(b.plan.stats),
+  )
+  if biz != 0 {
+    return biz
   }
   a.strategy_id.compare(b.strategy_id)
 }
