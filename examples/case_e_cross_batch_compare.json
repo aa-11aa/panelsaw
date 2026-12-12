@@ -1,38 +1,38 @@
 {
   "schema_version": 1,
   "kind": "cross_batch_order",
-  "initial_inventory": {
-    "items": [
-      {
-        "id": "B-NEW-1",
-        "kind": "new_board",
-        "width": 1000,
-        "height": 500,
-        "material": "OAK",
-        "thickness": 18,
-        "grain": "none",
-        "status": "available",
-        "origin_board_id": "B-NEW-1",
-        "parent_stock_id": null,
-        "source_batch_id": null,
-        "source_node_id": null
-      },
-      {
-        "id": "B-NEW-2",
-        "kind": "new_board",
-        "width": 1000,
-        "height": 500,
-        "material": "OAK",
-        "thickness": 18,
-        "grain": "none",
-        "status": "available",
-        "origin_board_id": "B-NEW-2",
-        "parent_stock_id": null,
-        "source_batch_id": null,
-        "source_node_id": null
-      }
-    ]
-  },
+  "initial_inventory": [
+    {
+      "id": "B-NEW-1",
+      "kind": "new_board",
+      "origin_board_id": "B-NEW-1",
+      "source_batch_id": "INITIAL",
+      "source_node_id": null,
+      "parent_stock_id": null,
+      "width": 1000,
+      "height": 500,
+      "material": "OAK",
+      "thickness": 18,
+      "grain": "none",
+      "status": "available",
+      "is_trimmed": false
+    },
+    {
+      "id": "B-NEW-2",
+      "kind": "new_board",
+      "origin_board_id": "B-NEW-2",
+      "source_batch_id": "INITIAL",
+      "source_node_id": null,
+      "parent_stock_id": null,
+      "width": 1000,
+      "height": 500,
+      "material": "OAK",
+      "thickness": 18,
+      "grain": "none",
+      "status": "available",
+      "is_trimmed": false
+    }
+  ],
   "batches": [
     {
       "added_new_boards": [],
@@ -49,20 +49,13 @@
             "grain": "none"
           }
         ],
-        "rules": {
-          "kerf": 3,
-          "trim_left": 0,
-          "trim_right": 0,
-          "trim_top": 0,
-          "trim_bottom": 0,
-          "max_stages": 2
-        },
+        "rules": { "kerf": 3, "max_stages": 2 },
         "remnant_trim": { "mode": "no_retrim" },
         "recovery": {
           "min_width": 100,
           "min_height": 100,
           "min_area": "0",
-          "allow_dimension_swap": false
+          "allow_swap_dimensions": false
         }
       }
     },
@@ -81,20 +74,13 @@
             "grain": "none"
           }
         ],
-        "rules": {
-          "kerf": 3,
-          "trim_left": 0,
-          "trim_right": 0,
-          "trim_top": 0,
-          "trim_bottom": 0,
-          "max_stages": 2
-        },
+        "rules": { "kerf": 3, "max_stages": 2 },
         "remnant_trim": { "mode": "no_retrim" },
         "recovery": {
           "min_width": 100,
           "min_height": 100,
           "min_area": "0",
-          "allow_dimension_swap": false
+          "allow_swap_dimensions": false
         }
       }
     }

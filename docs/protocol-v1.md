@@ -13,9 +13,10 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
   5. `"multi_board_plan"` — multi-board cutting plan + closing inventory + optional validation
   6. `"cross_batch_ledger"` — multi-batch execution ledger + cumulative cross-batch validation
   7. `"validation_report"` — standalone independent validation report
-  8. `"strategy_comparison"` — multi-strategy deterministic comparison + quantitative metrics
-  9. `"cut_replay"` — step-by-step cut replay data (single-board or multi-board)
-  10. `"protocol_error"` — structured error payload emitted on syntax/schema violations
+  8. `"strategy_comparison"` — single-batch multi-strategy deterministic comparison + quantitative metrics
+  9. `"cross_batch_strategy_comparison"` — multi-batch sequential 3-strategy comparison with per-batch breakdown & cumulative non-double-counted cross-batch utilization
+  10. `"cut_replay"` — step-by-step cut replay data (single-board or multi-board)
+  11. `"protocol_error"` — structured error payload emitted on syntax/schema violations
 
 ## 2. Units, Exact Integer & Int64 Precision Rules
 
@@ -25,15 +26,19 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
 
 ## 3. Strict Parsing, Limits & Error Policies
 
-- **Limits**:
-  - `MAX_JSON_CHARS = 4_194_304` (4 MiB) → `InputTooLarge`
+- **Encoding & Raw-Byte Limits**:
+  - **Strict UTF-8**: CLI reads raw bytes and decodes via fatal UTF-8 (`TextDecoder("utf-8", { fatal: true, ignoreBOM: true })`). Invalid byte sequences (`0xFF`, truncated multi-byte sequences, invalid continuation bytes, overlong encodings) are rejected with `INVALID_UTF8` (exit code `1`) — never silently replaced with `U+FFFD`. Valid UTF-8 encoded `U+FFFD` (`EF BF BD`) and valid Chinese text are preserved verbatim.
+  - **UTF-8 BOM Policy**: Leading UTF-8 BOM (`EF BB BF`) is explicitly rejected (`UTF8_BOM_NOT_ALLOWED`, per RFC 8259 §8.1) rather than silently stripped.
+  - **Unified File Size Limit**: `4_194_304` raw bytes (4 MiB) enforced at CLI file read (`FILE_TOO_LARGE`) and `MAX_JSON_CHARS = 4_194_304` at the protocol parser (`InputTooLarge`).
   - `MAX_JSON_DEPTH = 64` → `NestingTooDeep`
   - `MAX_JSON_ARRAY_LEN = 20_000` → `ArrayTooLarge`
   - `MAX_JSON_OBJECT_FIELDS = 20_000` → `ObjectTooLarge`
 - **Duplicate JSON object keys**: Strictly rejected at any nesting depth with `DuplicateJsonKey` and exact JSONPath (e.g. `$.board.width`).
 - **Unknown fields**: Strictly rejected on all schema objects with `UnknownField` so field typos are never silently ignored.
 - **Identifiers**: Unicode `White_Space`-only strings (including ASCII space, `U+00A0`, `U+3000`) are rejected by engine validators; valid Chinese, English, special characters, and internal spaces are preserved verbatim without trimming.
-- **Validation Conclusion Scope**: `validation_report.conclusion_scope` explicitly distinguishes `"plan_valid"` from `"plan_unexecutable_order_feasibility_unproven"`, ensuring an unexecutable plan is never mislabeled as proving the entire order infeasible.
+- **Validation Conclusion & Authority Scope**:
+  - `validation_report.conclusion_scope` explicitly distinguishes `"plan_valid"` from `"plan_unexecutable_order_feasibility_unproven"`, ensuring an unexecutable plan is never mislabeled as proving the entire order infeasible.
+  - `validation_report.validation_scope` (on batch/ledger reports) explicitly distinguishes `"external_authoritative_order"` (`batch --input orders.json --plan ledger.json`, which checks initial inventory, batch order/IDs, added boards, parts, rules, recovery, and replays against the external order) from `"ledger_internal_self_consistency_only"` (`batch --plan ledger.json` alone).
 
 ## 4. Enumerations & Optional Defaults
 

@@ -1,0 +1,262 @@
+#!/usr/bin/env node
+// Persistent automated CLI regression suite for PanelSaw Phase 3A / 3A.1.
+// Uses isolated temporary copies in os.tmpdir() — never mutates repository examples.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const cliJs = path.join(repoRoot, "_build", "js", "debug", "build", "cmd", "panelsaw", "panelsaw.js");
+if (!fs.existsSync(cliJs)) {
+  console.error("Missing compiled CLI artifact. Run `moon build --target js` first.");
+  process.exit(1);
+}
+
+function sha256File(p) {
+  return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+}
+
+function runCli(args) {
+  return spawnSync(process.execPath, [cliJs, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "panelsaw-cli-reg-"));
+let passed = 0;
+
+function check(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`PASS [${passed}] ${name}`);
+}
+
+try {
+  // === 1. Cross-batch external authoritative order validation ===
+  const ledgerPath = path.join(tmpDir, "case_b_ledger.json");
+  const genB = runCli([
+    "batch",
+    "--input",
+    "examples/case_b_cross_order.json",
+    "--stock-strategy",
+    "remnant-first",
+    "--output",
+    ledgerPath,
+  ]);
+  assert.equal(genB.status, 0, genB.stderr);
+
+  check("batch --input original --plan ledger passes with external_authoritative_order", () => {
+    const r = runCli(["batch", "--input", "examples/case_b_cross_order.json", "--plan", ledgerPath]);
+    assert.equal(r.status, 0);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.is_valid, true);
+    assert.equal(j.validation_scope, "external_authoritative_order");
+  });
+
+  check("batch --plan ledger alone explicitly reports ledger_internal_self_consistency_only", () => {
+    const r = runCli(["batch", "--plan", ledgerPath]);
+    assert.equal(r.status, 0);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.is_valid, true);
+    assert.equal(j.validation_scope, "ledger_internal_self_consistency_only");
+  });
+
+  const baseOrderObj = JSON.parse(fs.readFileSync(path.join(repoRoot, "examples/case_b_cross_order.json"), "utf8"));
+
+  check("batch --input (width 600->601) --plan old_ledger exits 2", () => {
+    const mod = structuredClone(baseOrderObj);
+    mod.batches[0].order.parts[0].width = 601;
+    const p = path.join(tmpDir, "b_601.json");
+    fs.writeFileSync(p, JSON.stringify(mod, null, 2));
+    const r = runCli(["batch", "--input", p, "--plan", ledgerPath]);
+    assert.equal(r.status, 2);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.is_valid, false);
+    assert.equal(j.validation_scope, "external_authoritative_order");
+  });
+
+  check("batch --input (kerf 3->4) --plan old_ledger exits 2", () => {
+    const mod = structuredClone(baseOrderObj);
+    mod.batches[0].order.rules.kerf = 4;
+    const p = path.join(tmpDir, "b_kerf4.json");
+    fs.writeFileSync(p, JSON.stringify(mod, null, 2));
+    const r = runCli(["batch", "--input", p, "--plan", ledgerPath]);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).is_valid, false);
+  });
+
+  check("batch --input (inventory width modified) --plan old_ledger exits 2", () => {
+    const mod = structuredClone(baseOrderObj);
+    mod.initial_inventory[0].width = 1200;
+    const p = path.join(tmpDir, "b_inv.json");
+    fs.writeFileSync(p, JSON.stringify(mod, null, 2));
+    const r = runCli(["batch", "--input", p, "--plan", ledgerPath]);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).is_valid, false);
+  });
+
+  check("batch --input (batch deleted) --plan old_ledger exits 2", () => {
+    const mod = structuredClone(baseOrderObj);
+    mod.batches = [mod.batches[0]];
+    const p = path.join(tmpDir, "b_del.json");
+    fs.writeFileSync(p, JSON.stringify(mod, null, 2));
+    const r = runCli(["batch", "--input", p, "--plan", ledgerPath]);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).is_valid, false);
+  });
+
+  check("batch --input (batch order swapped) --plan old_ledger exits 2", () => {
+    const mod = structuredClone(baseOrderObj);
+    mod.batches = [mod.batches[1], mod.batches[0]];
+    const p = path.join(tmpDir, "b_swap.json");
+    fs.writeFileSync(p, JSON.stringify(mod, null, 2));
+    const r = runCli(["batch", "--input", p, "--plan", ledgerPath]);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).is_valid, false);
+  });
+
+  check("batch --input missing.json --plan ledger exits 1", () => {
+    const r = runCli(["batch", "--input", path.join(tmpDir, "missing.json"), "--plan", ledgerPath]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Cannot read input file/);
+  });
+
+  // === 2. Input file overwrite protection (SHA-256 verified) ===
+  const copyOrder = path.join(tmpDir, "copy_order.json");
+  fs.copyFileSync(path.join(repoRoot, "examples/case_b_cross_order.json"), copyOrder);
+  const origOrderHash = sha256File(copyOrder);
+  const origLedgerHash = sha256File(ledgerPath);
+
+  check("batch refuses overwriting --input even with --force (SHA-256 unchanged)", () => {
+    const r = runCli(["batch", "--input", copyOrder, "--plan", ledgerPath, "--output", copyOrder, "--force"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /same file as an input path/);
+    assert.equal(sha256File(copyOrder), origOrderHash);
+  });
+
+  check("batch refuses overwriting --plan even with --force (SHA-256 unchanged)", () => {
+    const r = runCli(["batch", "--input", copyOrder, "--plan", ledgerPath, "--output", ledgerPath, "--force"]);
+    assert.equal(r.status, 1);
+    assert.equal(sha256File(ledgerPath), origLedgerHash);
+  });
+
+  if (process.platform === "win32") {
+    check("Windows case-alias overwrite of --input is rejected (SHA-256 unchanged)", () => {
+      const upperAlias = path.join(tmpDir, "COPY_ORDER.JSON");
+      const r = runCli(["batch", "--input", copyOrder, "--plan", ledgerPath, "--output", upperAlias, "--force"]);
+      assert.equal(r.status, 1);
+      assert.equal(sha256File(copyOrder), origOrderHash);
+    });
+  }
+
+  check("hardlink alias overwrite of --input is rejected (SHA-256 unchanged)", () => {
+    const hl = path.join(tmpDir, "copy_order_hardlink.json");
+    fs.linkSync(copyOrder, hl);
+    const r = runCli(["batch", "--input", copyOrder, "--plan", ledgerPath, "--output", hl, "--force"]);
+    assert.equal(r.status, 1);
+    assert.equal(sha256File(copyOrder), origOrderHash);
+  });
+
+  // === 3. Strict UTF-8 decoding, BOM rejection, and valid U+FFFD preservation ===
+  const baseA = fs.readFileSync(path.join(repoRoot, "examples/case_a_3stage_order.json"));
+  const baseAText = baseA.toString("utf8");
+
+  function writeReplacedPartId(filename, rawBytesForId) {
+    const p = path.join(tmpDir, filename);
+    const marker = Buffer.from('"P1"', "utf8");
+    const idx = baseA.indexOf(marker);
+    assert.ok(idx > 0);
+    const out = Buffer.concat([
+      baseA.subarray(0, idx + 1),
+      rawBytesForId,
+      baseA.subarray(idx + 3),
+    ]);
+    fs.writeFileSync(p, out);
+    return p;
+  }
+
+  check("invalid UTF-8 byte 0xFF exits 1 with INVALID_UTF8 and creates no output", () => {
+    const p = writeReplacedPartId("utf8_ff.json", Buffer.from([0x50, 0xff]));
+    const out = path.join(tmpDir, "utf8_ff_out.json");
+    const r = runCli(["plan", "--input", p, "--output", out]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /INVALID_UTF8/);
+    assert.equal(fs.existsSync(out), false);
+  });
+
+  check("truncated multi-byte UTF-8 (E4 B8) exits 1 with INVALID_UTF8", () => {
+    const p = writeReplacedPartId("utf8_trunc.json", Buffer.from([0x50, 0xe4, 0xb8]));
+    const r = runCli(["check", "--input", p]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /INVALID_UTF8/);
+  });
+
+  check("invalid continuation byte (C3 28) exits 1 with INVALID_UTF8", () => {
+    const p = writeReplacedPartId("utf8_cont.json", Buffer.from([0x50, 0xc3, 0x28]));
+    const r = runCli(["check", "--input", p]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /INVALID_UTF8/);
+  });
+
+  check("overlong UTF-8 encoding (C0 AF) exits 1 with INVALID_UTF8", () => {
+    const p = writeReplacedPartId("utf8_overlong.json", Buffer.from([0x50, 0xc0, 0xaf]));
+    const r = runCli(["check", "--input", p]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /INVALID_UTF8/);
+  });
+
+  check("UTF-8 BOM (EF BB BF) is explicitly rejected with UTF8_BOM_NOT_ALLOWED", () => {
+    const p = path.join(tmpDir, "utf8_bom.json");
+    fs.writeFileSync(p, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), baseA]));
+    const r = runCli(["check", "--input", p]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /UTF8_BOM_NOT_ALLOWED/);
+  });
+
+  check("valid UTF-8 Chinese part ID succeeds and is preserved verbatim", () => {
+    const p = path.join(tmpDir, "utf8_zh.json");
+    fs.writeFileSync(p, baseAText.replace('"P1"', '"门板-甲1"'), "utf8");
+    const r = runCli(["plan", "--input", p]);
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.includes("门板-甲1"));
+  });
+
+  check("valid UTF-8 encoded U+FFFD (EF BF BD) succeeds and is preserved verbatim", () => {
+    const p = writeReplacedPartId("utf8_valid_fffd.json", Buffer.from([0x50, 0xef, 0xbf, 0xbd]));
+    const r = runCli(["plan", "--input", p]);
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.includes("P\uFFFD"));
+  });
+
+  // === 4. True cross-batch 3-strategy compare ===
+  check("compare on cross_batch_order computes exact cross-batch utilization without double-counting internal remnants", () => {
+    const r = runCli(["compare", "--input", "examples/case_e_cross_batch_compare.json"]);
+    assert.equal(r.status, 0);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.kind, "cross_batch_strategy_comparison");
+    assert.equal(j.batch_count, 2);
+    assert.equal(j.best_strategy_id, "RemnantFirst+VerticalFirst");
+    const rem = j.strategies.find((s) => s.stock_strategy === "remnant-first");
+    const nsf = j.strategies.find((s) => s.stock_strategy === "new-first");
+    assert.ok(rem && nsf);
+    assert.equal(rem.consumed_new_board_area, "500000");
+    assert.equal(rem.processed_material_area, "698500");
+    assert.equal(rem.external_input_material_area, "500000");
+    assert.equal(rem.cross_batch_utilization, "0.9000");
+    assert.equal(rem.area_balance_error, "0");
+    assert.equal(rem.batches.length, 2);
+    assert.equal(nsf.consumed_new_board_area, "1000000");
+    assert.equal(nsf.external_input_material_area, "1000000");
+    assert.equal(nsf.cross_batch_utilization, "0.4500");
+    assert.equal(nsf.area_balance_error, "0");
+  });
+
+  console.log(`ALL_CLI_REGRESSIONS_PASSED=${passed}`);
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
