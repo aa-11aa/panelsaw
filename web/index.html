@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PanelSaw — 板材分级直切规划与工艺校验工作台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 顶部深色工程工具栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">PS</span>
+      <div class="brand-text">
+        <h1>PanelSaw</h1>
+        <span class="brand-sub">板材分级直切规划与工艺校验工作台</span>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" role="tablist" aria-label="演示模式">
+      <button class="mode-tab active" data-mode="replay" role="tab" aria-selected="true">1. 逐刀回放 (Case A)</button>
+      <button class="mode-tab" data-mode="remnant" role="tab" aria-selected="false">2. 跨订单余料 (Case B)</button>
+      <button class="mode-tab" data-mode="compare" role="tab" aria-selected="false">3. 三策略对比 (Case C/E)</button>
+      <button class="mode-tab" data-mode="conflict" role="tab" aria-selected="false">4. 冲突定位 (Case D)</button>
+    </nav>
+
+    <div class="status-group">
+      <span id="engine-badge" class="badge badge-loading" title="MoonBit WebAssembly 引擎状态">Wasm 加载中...</span>
+      <span id="valid-badge" class="badge badge-neutral" title="独立校验器状态">待校验</span>
+    </div>
+  </header>
+
+  <!-- 引擎加载失败或运行错误横幅 -->
+  <div id="global-error" class="error-banner hidden" role="alert"></div>
+
+  <!-- 主工作台三栏区域 -->
+  <main class="workbench">
+    <!-- 左侧：参数与案例控制面板 -->
+    <aside class="panel panel-left" id="left-panel">
+      <div class="panel-header">
+        <h2 id="left-title">工艺与订单参数</h2>
+        <div class="btn-row">
+          <button id="btn-reset-demo" class="btn btn-sm">恢复示例</button>
+          <label class="btn btn-sm file-btn" for="file-import-json">导入 JSON</label>
+          <input id="file-import-json" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+      <div id="left-body" class="panel-body"></div>
+    </aside>
+
+    <!-- 中央：真实比例切割画布 -->
+    <section class="panel panel-center">
+      <div class="canvas-toolbar">
+        <div class="canvas-title-wrap">
+          <strong id="canvas-title">切割画布</strong>
+          <span id="canvas-subtitle" class="muted">真实毫米比例 · 零浮点容差</span>
+        </div>
+        <div class="canvas-actions">
+          <div id="board-selector-wrap" class="inline-select hidden">
+            <label for="board-selector">板材:</label>
+            <select id="board-selector"></select>
+          </div>
+          <button id="btn-zoom-out" class="btn btn-sm" title="缩小">−</button>
+          <span id="zoom-label" class="mono zoom-label">100%</span>
+          <button id="btn-zoom-in" class="btn btn-sm" title="放大">+</button>
+          <button id="btn-zoom-reset" class="btn btn-sm" title="重置视图">重置</button>
+          <button id="btn-download-svg" class="btn btn-sm">下载 SVG</button>
+          <button id="btn-download-json" class="btn btn-sm">下载 JSON</button>
+        </div>
+      </div>
+
+      <!-- 跨批次提前中止或冲突警示条 -->
+      <div id="canvas-alert" class="canvas-alert hidden"></div>
+
+      <!-- SVG 工程画布容器（支持滚轮缩放与拖拽平移） -->
+      <div id="canvas-viewport" class="canvas-viewport">
+        <svg id="cut-svg" class="cut-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" aria-label="板材切割工程画布"></svg>
+      </div>
+
+      <!-- 图例 -->
+      <div class="legend-bar">
+        <span class="legend-item"><i class="swatch sw-part"></i>成品板件</span>
+        <span class="legend-item"><i class="swatch sw-rem"></i>可回收余料</span>
+        <span class="legend-item"><i class="swatch sw-scrap"></i>不可回收废料</span>
+        <span class="legend-item"><i class="swatch sw-active"></i>待切活动子板</span>
+        <span class="legend-item"><i class="swatch sw-kerf"></i>锯缝 / 当前刀</span>
+        <span class="legend-item"><i class="swatch sw-trim"></i>四边修边</span>
+        <span class="legend-item"><i class="swatch sw-conflict"></i>冲突区域</span>
+      </div>
+    </section>
+
+    <!-- 右侧：指标、面积账本与当前刀次/校验 -->
+    <aside class="panel panel-right">
+      <div class="panel-header">
+        <h2>指标与独立校验账本</h2>
+      </div>
+      <div id="right-body" class="panel-body"></div>
+    </aside>
+  </main>
+
+  <!-- 底部：时间轴播放控制 + 完整明细表（无 18 刀/16 叶截断） -->
+  <section class="bottom-dock">
+    <div id="replay-bar" class="replay-bar">
+      <div class="replay-controls">
+        <button id="btn-step-start" class="btn btn-sm" title="回到初始状态 (Step 0)">|&lt;</button>
+        <button id="btn-step-prev" class="btn btn-sm" title="上一步">&lt;</button>
+        <button id="btn-play-toggle" class="btn btn-sm btn-primary">播放</button>
+        <button id="btn-step-next" class="btn btn-sm" title="下一步">&gt;</button>
+        <button id="btn-step-end" class="btn btn-sm" title="跳至最终结果">&gt;|</button>
+        <select id="play-speed" class="select-sm" title="播放速度">
+          <option value="1400">0.5x</option>
+          <option value="800" selected>1.0x</option>
+          <option value="350">2.0x</option>
+        </select>
+      </div>
+      <div class="timeline-wrap">
+        <input id="step-slider" type="range" min="0" max="0" value="0" aria-label="切割步骤时间轴" />
+        <span id="step-indicator" class="mono">Step 0 / 0</span>
+      </div>
+      <div id="step-summary" class="step-summary mono">初始原板状态</div>
+    </div>
+
+    <div class="dock-tabs">
+      <button class="dock-tab active" data-dock="cuts">全部刀次明细</button>
+      <button class="dock-tab" data-dock="panels">全部叶节点与余料</button>
+      <button class="dock-tab" data-dock="extra" id="dock-extra-tab">流转 / 策略对比</button>
+    </div>
+    <div id="dock-content" class="dock-content"></div>
+  </section>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
