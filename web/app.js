@@ -1,6 +1,65 @@
 import { PanelSawWasmEngine } from "./engine.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const MAX_DIMENSION = 1_000_000;
+const MAX_KERF = 100_000;
+const MAX_TRIM = 1_000_000;
+const MAX_SAFE_AREA_BIGINT = 9_000_000_000_000_000_000n;
+const MAX_INT64_BIGINT = 9_223_372_036_854_775_807n;
+
+function parseStrictInt32(raw, label, minVal, maxVal) {
+  const s = String(raw ?? "").trim();
+  if (s === "") {
+    return { ok: false, error: `${label} 不能为空。` };
+  }
+  if (!/^-?\d+$/.test(s)) {
+    return {
+      ok: false,
+      error: `${label} 必须为精确整数（拒绝小数、科学计数法或非法字符）："${s}"`,
+    };
+  }
+  const v = BigInt(s);
+  if (v < BigInt(minVal) || v > BigInt(maxVal)) {
+    return {
+      ok: false,
+      error: `${label} 超出允许范围 [${minVal}, ${maxVal}]：实际为 ${s}`,
+    };
+  }
+  return { ok: true, value: Number(v) };
+}
+
+function parseStrictInt64Decimal(raw, label, minBig, maxBig) {
+  const s = String(raw ?? "").trim();
+  if (s === "") {
+    return { ok: false, error: `${label} 不能为空。` };
+  }
+  if (!/^-?\d+$/.test(s)) {
+    return {
+      ok: false,
+      error: `${label} 必须为精确十进制整数（拒绝小数或非法字符）："${s}"`,
+    };
+  }
+  const v = BigInt(s);
+  if (v < minBig) {
+    return {
+      ok: false,
+      error: `${label} 不允许小于 ${minBig.toString()}：实际为 ${s}`,
+    };
+  }
+  if (v > MAX_INT64_BIGINT) {
+    return {
+      ok: false,
+      error: `${label} 超出 Int64 最大值 (${MAX_INT64_BIGINT.toString()})：实际为 ${s}`,
+    };
+  }
+  if (v > maxBig) {
+    return {
+      ok: false,
+      error: `${label} 超出协议安全面积上限 (${maxBig.toString()})：实际为 ${s}`,
+    };
+  }
+  return { ok: true, value: v.toString() };
+}
 
 function escHtml(s) {
   return String(s ?? "")
@@ -592,8 +651,8 @@ function renderSingleModeLeft() {
   const partRows = o.parts.map((p, idx) => `
     <div class="part-row" data-pidx="${idx}">
       <input type="text" data-pf="id" value="${escHtml(p.id)}" aria-label="板件ID" />
-      <input type="number" data-pf="width" value="${p.width}" min="1" aria-label="宽" />
-      <input type="number" data-pf="height" value="${p.height}" min="1" aria-label="高" />
+      <input type="text" inputmode="numeric" data-pf="width" value="${escHtml(p.width)}" aria-label="宽" />
+      <input type="text" inputmode="numeric" data-pf="height" value="${escHtml(p.height)}" aria-label="高" />
       <label title="允许旋转90°" style="font-size:11px;display:flex;align-items:center;gap:2px;">
         <input type="checkbox" data-pf="allow_rotate" ${p.allow_rotate ? "checked" : ""} />旋
       </label>
@@ -612,11 +671,11 @@ function renderSingleModeLeft() {
     <div class="form-section">
       <h3>原板与直切工艺</h3>
       <div class="grid-2">
-        <div class="field"><label>原板宽 (mm)</label><input id="in-bw" type="number" value="${o.board.width}" min="1" /></div>
-        <div class="field"><label>原板高 (mm)</label><input id="in-bh" type="number" value="${o.board.height}" min="1" /></div>
+        <div class="field"><label>原板宽 (mm)</label><input id="in-bw" type="text" inputmode="numeric" value="${escHtml(o.board.width)}" /></div>
+        <div class="field"><label>原板高 (mm)</label><input id="in-bh" type="text" inputmode="numeric" value="${escHtml(o.board.height)}" /></div>
       </div>
       <div class="grid-2">
-        <div class="field"><label>锯缝 kerf (mm)</label><input id="in-kerf" type="number" value="${r.kerf}" min="0" /></div>
+        <div class="field"><label>锯缝 kerf (mm)</label><input id="in-kerf" type="text" inputmode="numeric" value="${escHtml(r.kerf)}" /></div>
         <div class="field"><label>最大阶段数</label>
           <select id="in-stages">
             <option value="2" ${r.max_stages === 2 ? "selected" : ""}>2-stage</option>
@@ -631,10 +690,10 @@ function renderSingleModeLeft() {
         </select>
       </div>
       <div class="grid-4">
-        <div class="field"><label>左修边</label><input id="in-tl" type="number" value="${r.trim_left || 0}" min="0" /></div>
-        <div class="field"><label>右修边</label><input id="in-tr" type="number" value="${r.trim_right || 0}" min="0" /></div>
-        <div class="field"><label>上修边</label><input id="in-tt" type="number" value="${r.trim_top || 0}" min="0" /></div>
-        <div class="field"><label>下修边</label><input id="in-tb" type="number" value="${r.trim_bottom || 0}" min="0" /></div>
+        <div class="field"><label>左修边</label><input id="in-tl" type="text" inputmode="numeric" value="${escHtml(r.trim_left || 0)}" /></div>
+        <div class="field"><label>右修边</label><input id="in-tr" type="text" inputmode="numeric" value="${escHtml(r.trim_right || 0)}" /></div>
+        <div class="field"><label>上修边</label><input id="in-tt" type="text" inputmode="numeric" value="${escHtml(r.trim_top || 0)}" /></div>
+        <div class="field"><label>下修边</label><input id="in-tb" type="text" inputmode="numeric" value="${escHtml(r.trim_bottom || 0)}" /></div>
       </div>
     </div>
     <div class="form-section">
@@ -648,59 +707,97 @@ function renderSingleModeLeft() {
   `;
 
   dom.leftBody.querySelector("#preset-a-3stage").addEventListener("click", () => {
+    showGlobalError("");
     state.singleOrder = structuredClone(state.examples.caseA3);
     renderSingleModeLeft();
     runSinglePlan();
   });
   dom.leftBody.querySelector("#preset-a-2stage").addEventListener("click", () => {
+    showGlobalError("");
     state.singleOrder = structuredClone(state.examples.caseA2);
     renderSingleModeLeft();
     runSinglePlan();
   });
   dom.leftBody.querySelector("#btn-add-part").addEventListener("click", () => {
-    readSingleFormIntoState();
+    const err = readSingleFormIntoState();
+    if (err) { rejectInvalidFormInput(err); return; }
     state.singleOrder.parts.push({ id: `P${state.singleOrder.parts.length + 1}`, width: 200, height: 200, allow_rotate: false });
     renderSingleModeLeft();
     runSinglePlan();
   });
   dom.leftBody.querySelectorAll("button[data-del-part]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      readSingleFormIntoState();
+      const err = readSingleFormIntoState();
+      if (err) { rejectInvalidFormInput(err); return; }
       state.singleOrder.parts.splice(Number(btn.dataset.delPart), 1);
       renderSingleModeLeft();
       runSinglePlan();
     });
   });
   dom.leftBody.querySelector("#btn-run-single").addEventListener("click", () => {
-    readSingleFormIntoState();
+    const err = readSingleFormIntoState();
+    if (err) { rejectInvalidFormInput(err); return; }
     runSinglePlan();
   });
   ["#in-stages", "#in-cut-strat"].forEach((sel) => {
     dom.leftBody.querySelector(sel).addEventListener("change", () => {
-      readSingleFormIntoState();
+      const err = readSingleFormIntoState();
+      if (err) { rejectInvalidFormInput(err); return; }
       runSinglePlan();
     });
   });
 }
 
+function rejectInvalidFormInput(errMsg) {
+  setValidBadge("err", "输入非法");
+  showGlobalError(`参数校验失败（未执行规划）：${errMsg}`);
+  showCanvasAlert("err", `输入非法：${errMsg}`);
+}
+
 function readSingleFormIntoState() {
-  const o = state.singleOrder;
-  o.board.width = Number(dom.leftBody.querySelector("#in-bw").value);
-  o.board.height = Number(dom.leftBody.querySelector("#in-bh").value);
-  o.rules.kerf = Number(dom.leftBody.querySelector("#in-kerf").value);
-  o.rules.max_stages = Number(dom.leftBody.querySelector("#in-stages").value);
-  o.rules.trim_left = Number(dom.leftBody.querySelector("#in-tl").value);
-  o.rules.trim_right = Number(dom.leftBody.querySelector("#in-tr").value);
-  o.rules.trim_top = Number(dom.leftBody.querySelector("#in-tt").value);
-  o.rules.trim_bottom = Number(dom.leftBody.querySelector("#in-tb").value);
-  state.singleCutStrategy = dom.leftBody.querySelector("#in-cut-strat").value;
+  const bw = parseStrictInt32(dom.leftBody.querySelector("#in-bw").value, "原板宽", 1, MAX_DIMENSION);
+  if (!bw.ok) return bw.error;
+  const bh = parseStrictInt32(dom.leftBody.querySelector("#in-bh").value, "原板高", 1, MAX_DIMENSION);
+  if (!bh.ok) return bh.error;
+  const kerf = parseStrictInt32(dom.leftBody.querySelector("#in-kerf").value, "锯缝 kerf", 0, MAX_KERF);
+  if (!kerf.ok) return kerf.error;
+  const tl = parseStrictInt32(dom.leftBody.querySelector("#in-tl").value, "左修边", 0, MAX_TRIM);
+  if (!tl.ok) return tl.error;
+  const tr = parseStrictInt32(dom.leftBody.querySelector("#in-tr").value, "右修边", 0, MAX_TRIM);
+  if (!tr.ok) return tr.error;
+  const tt = parseStrictInt32(dom.leftBody.querySelector("#in-tt").value, "上修边", 0, MAX_TRIM);
+  if (!tt.ok) return tt.error;
+  const tb = parseStrictInt32(dom.leftBody.querySelector("#in-tb").value, "下修边", 0, MAX_TRIM);
+  if (!tb.ok) return tb.error;
+
   const rows = dom.leftBody.querySelectorAll(".part-row");
-  o.parts = Array.from(rows).map((row) => ({
-    id: row.querySelector('[data-pf="id"]').value,
-    width: Number(row.querySelector('[data-pf="width"]').value),
-    height: Number(row.querySelector('[data-pf="height"]').value),
-    allow_rotate: row.querySelector('[data-pf="allow_rotate"]').checked,
-  }));
+  const nextParts = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const id = row.querySelector('[data-pf="id"]').value;
+    const pw = parseStrictInt32(row.querySelector('[data-pf="width"]').value, `板件 #${i + 1} 宽度`, 1, MAX_DIMENSION);
+    if (!pw.ok) return pw.error;
+    const ph = parseStrictInt32(row.querySelector('[data-pf="height"]').value, `板件 #${i + 1} 高度`, 1, MAX_DIMENSION);
+    if (!ph.ok) return ph.error;
+    nextParts.push({
+      id,
+      width: pw.value,
+      height: ph.value,
+      allow_rotate: row.querySelector('[data-pf="allow_rotate"]').checked,
+    });
+  }
+  const o = state.singleOrder;
+  o.board.width = bw.value;
+  o.board.height = bh.value;
+  o.rules.kerf = kerf.value;
+  o.rules.max_stages = Number(dom.leftBody.querySelector("#in-stages").value);
+  o.rules.trim_left = tl.value;
+  o.rules.trim_right = tr.value;
+  o.rules.trim_top = tt.value;
+  o.rules.trim_bottom = tb.value;
+  state.singleCutStrategy = dom.leftBody.querySelector("#in-cut-strat").value;
+  o.parts = nextParts;
+  return null;
 }
 
 function runSinglePlan() {
@@ -773,17 +870,17 @@ function runSinglePlan() {
 // =========================================================================
 function renderRemnantModeLeft() {
   const doc = state.remnantOrder;
-  const rec = doc.batches[0].order.recovery;
+  const rec = doc?.batches?.[0]?.order?.recovery || { min_width: 0, min_height: 0, min_area: "0" };
   dom.leftTitle.textContent = "跨订单余料复用与回收阈值 (Case B)";
   const stocksHtml = buildRemnantLineageList();
   dom.leftBody.innerHTML = `
     <div class="form-section">
-      <h3>余料回收阈值（修改后实时重算）</h3>
+      <h3>余料回收阈值（精确整数校验，禁止静默修正）</h3>
       <div class="grid-2">
-        <div class="field"><label>最小回收宽 (mm)</label><input id="rem-min-w" type="number" value="${rec.min_width}" min="0" /></div>
-        <div class="field"><label>最小回收高 (mm)</label><input id="rem-min-h" type="number" value="${rec.min_height}" min="0" /></div>
+        <div class="field"><label>最小回收宽 (mm)</label><input id="rem-min-w" type="text" inputmode="numeric" value="${escHtml(rec.min_width)}" /></div>
+        <div class="field"><label>最小回收高 (mm)</label><input id="rem-min-h" type="text" inputmode="numeric" value="${escHtml(rec.min_height)}" /></div>
       </div>
-      <div class="field"><label>最小回收面积 (mm²)</label><input id="rem-min-a" type="number" value="${rec.min_area}" min="0" /></div>
+      <div class="field"><label>最小回收面积 (mm², 精确 Int64)</label><input id="rem-min-a" type="text" inputmode="numeric" value="${escHtml(rec.min_area)}" /></div>
       <button class="btn btn-primary" id="btn-run-remnant" style="width:100%;">重新运行跨订单余料流转</button>
     </div>
     <div class="form-section">
@@ -792,13 +889,16 @@ function renderRemnantModeLeft() {
     </div>
   `;
   dom.leftBody.querySelector("#btn-run-remnant").addEventListener("click", () => {
-    const mw = Number(dom.leftBody.querySelector("#rem-min-w").value);
-    const mh = Number(dom.leftBody.querySelector("#rem-min-h").value);
-    const ma = String(Math.max(0, Math.floor(Number(dom.leftBody.querySelector("#rem-min-a").value) || 0)));
+    const mw = parseStrictInt32(dom.leftBody.querySelector("#rem-min-w").value, "最小回收宽", 0, MAX_DIMENSION);
+    if (!mw.ok) { rejectInvalidFormInput(mw.error); return; }
+    const mh = parseStrictInt32(dom.leftBody.querySelector("#rem-min-h").value, "最小回收高", 0, MAX_DIMENSION);
+    if (!mh.ok) { rejectInvalidFormInput(mh.error); return; }
+    const ma = parseStrictInt64Decimal(dom.leftBody.querySelector("#rem-min-a").value, "最小回收面积", 0n, MAX_SAFE_AREA_BIGINT);
+    if (!ma.ok) { rejectInvalidFormInput(ma.error); return; }
     for (const b of state.remnantOrder.batches) {
-      b.order.recovery.min_width = mw;
-      b.order.recovery.min_height = mh;
-      b.order.recovery.min_area = ma;
+      b.order.recovery.min_width = mw.value;
+      b.order.recovery.min_height = mh.value;
+      b.order.recovery.min_area = ma.value;
     }
     runRemnantMode();
   });
@@ -852,6 +952,93 @@ function runRemnantMode() {
   syncRemnantCanvas();
 }
 
+function buildRemnantDiagnostic(exec) {
+  const val = exec.validation;
+  const issues = (val && val.result && val.result.issues) || [];
+  const batches = exec.ledger.batches || [];
+  const areaErr = val?.result?.area_balance_error ?? "0";
+
+  // Find first batch with no_plan_found or invalid_input
+  const failedBatch = batches.find((b) => b.plan.status === "no_plan_found" || b.plan.status === "invalid_input");
+  const areaIssue = issues.find((iss) => iss.code === "BatchAreaConservationFailed") || (areaErr !== "0" ? { code: "BatchAreaConservationFailed" } : null);
+  const invIssue = issues.find((iss) =>
+    ["StockStateMismatch", "ClosingInventoryMismatch", "DuplicateStockId", "FabricatedInventory", "ParentStillAvailable", "ParentChildrenAreaExceeded"].includes(iss.code)
+  );
+  const noPlanIssue = issues.find((iss) => iss.code === "InvalidBatchPlanStatus" && String(iss.actual || "").includes("NoPlanFound"));
+
+  // Dynamically inspect prior batches' scrap leaves against recovery thresholds (never hardcoded)
+  const scrapReasons = [];
+  const failedIdx = failedBatch ? batches.indexOf(failedBatch) : batches.length;
+  for (let i = 0; i < failedIdx; i += 1) {
+    const b = batches[i];
+    const rec = b.order.recovery;
+    const mrep = exec.batch_replays?.[i];
+    const boardReplays = (mrep && mrep.board_replays) || [];
+    for (const br of boardReplays) {
+      for (const leaf of (br.final_leaves || [])) {
+        if (leaf.role === "scrap") {
+          const w = leaf.rect.width;
+          const h = leaf.rect.height;
+          const a = BigInt(leaf.area);
+          const minA = BigInt(rec.min_area || "0");
+          const fails = [];
+          if (rec.min_width > 0 && w < rec.min_width) fails.push(`宽 ${w} mm < 最小回收宽 ${rec.min_width} mm`);
+          if (rec.min_height > 0 && h < rec.min_height) fails.push(`高 ${h} mm < 最小回收高 ${rec.min_height} mm`);
+          if (minA > 0n && a < minA) fails.push(`面积 ${a.toString()} mm² < 最小回收面积 ${minA.toString()} mm²`);
+          if (fails.length > 0) {
+            scrapReasons.push(`批次 ${b.order.batch_id} 产生的剩余板 ${w}×${h} mm (${a.toString()} mm²) 因 ${fails.join("、")} 未满足回收条件，已分类为不可回收废料。`);
+          }
+        }
+      }
+    }
+  }
+
+  if (areaIssue) {
+    return {
+      category: "面积不守恒",
+      badgeKind: "err",
+      badgeText: `面积不守恒 (误差 ${areaErr} mm²)`,
+      summary: `独立总账校验检测到面积守恒误差 ${areaErr} mm²（错误码 ${areaIssue.code}）。`,
+      details: scrapReasons,
+      issues,
+    };
+  }
+  if (invIssue) {
+    return {
+      category: "库存状态或来源不一致",
+      badgeKind: "err",
+      badgeText: `库存校验失败 · ${invIssue.code}`,
+      summary: `独立校验检测到库存不一致 [${invIssue.code}]：${invIssue.message || ""}`,
+      details: scrapReasons,
+      issues,
+    };
+  }
+  if (failedBatch && failedBatch.plan.status === "no_plan_found" || noPlanIssue) {
+    const bid = failedBatch ? failedBatch.order.batch_id : (noPlanIssue?.batch_id || "未知批次");
+    const unplaced = failedBatch ? (failedBatch.plan.unplaced_part_ids || []).join(", ") : "";
+    const detailText = scrapReasons.length > 0
+      ? scrapReasons.join(" ")
+      : "当前可用库存中无兼容且尺寸足够的新原板或可回收余料。";
+    return {
+      category: "无可行库存（当前策略未找到可执行方案）",
+      badgeKind: "warn",
+      badgeText: `无可行库存 · ${bid} (NoPlanFound)`,
+      summary: `批次 ${bid} 状态为 no_plan_found（未完成板件：${unplaced || "见明细"}）。${detailText} 面积守恒误差仍为 ${areaErr} mm²。注意：此结果仅表示当前可用库存与启发式策略下未找到方案，不代表订单数学无解。`,
+      details: scrapReasons,
+      issues,
+    };
+  }
+  const first = issues[0];
+  return {
+    category: "方案或输入非法",
+    badgeKind: "err",
+    badgeText: first ? `校验失败 · ${first.code}` : "跨批次校验 FAIL",
+    summary: first ? `校验未通过 [${first.code}]${first.batch_id ? ` (批次 ${first.batch_id})` : ""}：${first.message}` : "跨批次校验未通过。",
+    details: scrapReasons,
+    issues,
+  };
+}
+
 function renderRemnantRight() {
   const exec = state.remnantResult.execution;
   const val = exec.validation;
@@ -860,12 +1047,23 @@ function renderRemnantRight() {
   const lastInv = batches.length > 0 ? batches[batches.length - 1].closing_inventory : [];
   const chosen = lastInv.find((it) => it.id === state.selectedStockId) || lastInv[0];
 
-  if (val.is_valid) {
+  let diagHtml = "";
+  if (val.is_valid && !exec.aborted) {
     setValidBadge("ok", "跨批次校验 PASS · 误差 0 mm²");
     showCanvasAlert("", "");
   } else {
-    setValidBadge("err", "跨批次校验 FAIL");
-    showCanvasAlert("err", "跨批次库存或面积守恒校验未通过。");
+    const diag = buildRemnantDiagnostic(exec);
+    setValidBadge(diag.badgeKind, diag.badgeText);
+    showCanvasAlert(diag.badgeKind === "warn" ? "warn" : "err", `[${diag.category}] ${diag.summary}`);
+    const issueLines = diag.issues.map((iss) =>
+      `<div class="mono" style="font-size:11px;margin-top:3px;">• code=${escHtml(iss.code)} batch=${escHtml(iss.batch_id || "—")} actual=${escHtml(iss.actual || "—")}</div>`
+    ).join("");
+    diagHtml = `<div class="ledger-box" style="border-color:${diag.badgeKind === "warn" ? "#d97706" : "#dc2626"};background:${diag.badgeKind === "warn" ? "#fef3c7" : "#fee2e2"};color:${diag.badgeKind === "warn" ? "#92400e" : "#991b1b"};">
+      <div style="font-weight:700;margin-bottom:4px;">诊断分类：${escHtml(diag.category)}</div>
+      <div style="line-height:1.45;">${escHtml(diag.summary)}</div>
+      ${exec.aborted ? `<div class="mono" style="font-size:11px;margin-top:4px;">计划批次数=${exec.planned_batch_count} | 实际执行=${exec.executed_batch_count} | 失败批次=${escHtml(exec.failed_batch_id || "—")} | 未执行=${escHtml((exec.skipped_batch_ids || []).join(", ") || "无")}</div>` : ""}
+      ${issueLines}
+    </div>`;
   }
 
   let consumerBatch = "未被后续批次领用";
@@ -878,7 +1076,12 @@ function renderRemnantRight() {
   }
 
   const batchBtns = batches.map((b, i) =>
-    `<button class="btn btn-sm ${i === state.remnantBatchIdx ? "btn-primary" : ""}" data-switch-rb="${i}">查看 ${escHtml(b.order.batch_id)}</button>`
+    `<button class="btn btn-sm ${i === state.remnantBatchIdx ? "btn-primary" : ""}" data-switch-rb="${i}">查看 ${escHtml(b.order.batch_id)} (${escHtml(b.plan.status)})</button>`
+  ).join("");
+
+  // Per-batch summary when full ledger validation failed (never pretend full ledger passed)
+  const batchSummaryHtml = batches.map((b) =>
+    `<div class="ledger-row"><span>${escHtml(b.order.batch_id)} (${escHtml(b.plan.status)})</span><span class="mono">成品 ${b.plan.stats.delivered_parts_area} / 回收 ${b.plan.stats.recovered_remnant_area} / 废料 ${b.plan.stats.scrap_area}</span></div>`
   ).join("");
 
   dom.rightBody.innerHTML = `
@@ -886,7 +1089,8 @@ function renderRemnantRight() {
       <h3>跨订单流转视图切换</h3>
       <div class="btn-row">${batchBtns}</div>
     </div>
-    ${stats ? `
+    ${diagHtml}
+    ${stats && val.is_valid ? `
     <div class="ledger-box">
       <div style="font-weight:700;margin-bottom:4px;">跨订单累计面积总账 (mm²)</div>
       <div class="ledger-row"><span>期初可用库存</span><span class="mono">${stats.opening_available_area}</span></div>
@@ -897,7 +1101,12 @@ function renderRemnantRight() {
       <div class="ledger-row"><span>不可回收废料</span><span class="mono">${stats.scrap_area}</span></div>
       <div class="ledger-row"><span>期末可用库存</span><span class="mono">${stats.closing_available_area}</span></div>
       <div class="ledger-row total"><span>跨订单总账误差</span><span class="mono">${val.result.area_balance_error} mm²</span></div>
-    </div>` : ""}
+    </div>` : `
+    <div class="ledger-box">
+      <div style="font-weight:700;margin-bottom:4px;">各批次实际执行结果（独立总账未通过，仅展示分批实况）</div>
+      ${batchSummaryHtml}
+      <div class="ledger-row total"><span>面积守恒误差</span><span class="mono">${val.result.area_balance_error} mm²</span></div>
+    </div>`}
     ${chosen ? `
     <div class="ledger-box">
       <div style="font-weight:700;margin-bottom:4px;">选中库存/余料追踪详情</div>
@@ -939,7 +1148,8 @@ function syncRemnantCanvas() {
 function renderCompareModeLeft() {
   dom.leftTitle.textContent = "三策略量化对比 (Case C / E)";
   const isE = state.compareDataset === "case_e";
-  const p1w = state.compareOrderE.batches[0].order.parts[0].width;
+  const firstBatchPart = state.compareOrderE?.batches?.[0]?.order?.parts?.[0];
+  const p1w = firstBatchPart ? firstBatchPart.width : 600;
 
   dom.leftBody.innerHTML = `
     <div class="form-section">
@@ -956,10 +1166,10 @@ function renderCompareModeLeft() {
         <option value="horizontal-first" ${state.compareCutStrategy === "horizontal-first" ? "selected" : ""}>HorizontalFirst (优先横切)</option>
       </select>
     </div>
-    ${isE ? `
+    ${isE && firstBatchPart ? `
     <div class="form-section">
       <h3>Case E 首批板件 P1 宽度测试</h3>
-      <div class="field"><label>XB-1 P1 宽度 (mm)</label><input id="cmp-e-p1w" type="number" value="${p1w}" min="1" /></div>
+      <div class="field"><label>XB-1 P1 宽度 (mm)</label><input id="cmp-e-p1w" type="text" inputmode="numeric" value="${escHtml(p1w)}" /></div>
       <div class="btn-row">
         <button class="btn btn-sm btn-primary" id="btn-cmp-run-e">重新比较</button>
         <button class="btn btn-sm btn-danger" id="btn-cmp-abort-3000">测试提前中止 (P1=3000)</button>
@@ -978,11 +1188,13 @@ function renderCompareModeLeft() {
   `;
 
   dom.leftBody.querySelector("#btn-ds-e").addEventListener("click", () => {
+    showGlobalError("");
     state.compareDataset = "case_e";
     renderCompareModeLeft();
     runCompareMode();
   });
   dom.leftBody.querySelector("#btn-ds-c").addEventListener("click", () => {
+    showGlobalError("");
     state.compareDataset = "case_c";
     renderCompareModeLeft();
     runCompareMode();
@@ -991,9 +1203,11 @@ function renderCompareModeLeft() {
     state.compareCutStrategy = e.target.value;
     runCompareMode();
   });
-  if (isE) {
+  if (isE && firstBatchPart) {
     dom.leftBody.querySelector("#btn-cmp-run-e").addEventListener("click", () => {
-      state.compareOrderE.batches[0].order.parts[0].width = Number(dom.leftBody.querySelector("#cmp-e-p1w").value);
+      const pw = parseStrictInt32(dom.leftBody.querySelector("#cmp-e-p1w").value, "XB-1 P1 宽度", 1, MAX_DIMENSION);
+      if (!pw.ok) { rejectInvalidFormInput(pw.error); return; }
+      state.compareOrderE.batches[0].order.parts[0].width = pw.value;
       runCompareMode();
     });
     dom.leftBody.querySelector("#btn-cmp-abort-3000").addEventListener("click", () => {
@@ -1364,6 +1578,96 @@ function wireStaticEvents() {
     downloadBlob(`panelsaw_${state.mode}_result.json`, JSON.stringify(state.activeJsonResult, null, 2), "application/json;charset=utf-8");
   });
 
+// Atomic, validate-before-commit JSON import (never mutates existing valid state on failure)
+function importOrderJsonText(rawText) {
+  if (!state.engine) {
+    showGlobalError("导入失败：MoonBit Wasm 引擎尚未就绪。");
+    return { ok: false, error: "引擎未就绪" };
+  }
+  const failImport = (reason) => {
+    showGlobalError(`本次 JSON 导入失败：${reason}。当前工作台仍保留上一份有效方案（未被覆盖，下载与校验状态均对应上一份有效方案）。`);
+    return { ok: false, error: reason };
+  };
+
+  let obj;
+  try {
+    obj = JSON.parse(rawText);
+  } catch (_) {
+    return failImport("JSON 语法无效，请检查括号、引号或逗号格式");
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return failImport("顶层必须为 JSON 对象");
+  }
+  if (obj.schema_version !== 1) {
+    return failImport(`不支持的 schema_version (${String(obj.schema_version ?? "缺失")})，仅支持 schema_version = 1`);
+  }
+
+  if (obj.kind === "single_board_order") {
+    if (!obj.board || typeof obj.board !== "object") {
+      return failImport("单板订单缺少有效的 board 字段");
+    }
+    if (!obj.rules || typeof obj.rules !== "object") {
+      return failImport("单板订单缺少有效的 rules 字段");
+    }
+    if (!Array.isArray(obj.parts) || obj.parts.length === 0) {
+      return failImport("单板订单的 parts 必须为非空数组");
+    }
+    // Pass rawText verbatim so MoonBit protocol parser checks exact Int64 & unknown fields
+    const probe = state.engine.callJson(1, rawText);
+    if (!probe.ok) {
+      return failImport(`协议校验拒绝 (${probe.error_code || "ProtocolError"})：${probe.error_message || "字段不合法"}`);
+    }
+    showGlobalError("");
+    state.singleOrder = obj;
+    switchMode("replay");
+    return { ok: true, kind: "single_board_order" };
+  }
+
+  if (obj.kind === "multi_board_order") {
+    if (!obj.order || typeof obj.order !== "object") {
+      return failImport("多板订单缺少有效的 order 字段");
+    }
+    if (!Array.isArray(obj.order.parts) || obj.order.parts.length === 0) {
+      return failImport("多板订单的 order.parts 必须为非空数组");
+    }
+    const probe = state.engine.callJson(6, rawText);
+    if (!probe.ok) {
+      return failImport(`协议校验拒绝 (${probe.error_code || "ProtocolError"})：${probe.error_message || "字段不合法"}`);
+    }
+    showGlobalError("");
+    state.compareOrderC = obj;
+    state.compareDataset = "case_c";
+    switchMode("compare");
+    return { ok: true, kind: "multi_board_order" };
+  }
+
+  if (obj.kind === "cross_batch_order") {
+    if (!Array.isArray(obj.batches) || obj.batches.length === 0) {
+      return failImport("跨批次订单的 batches 必须为非空数组");
+    }
+    for (let i = 0; i < obj.batches.length; i += 1) {
+      const b = obj.batches[i];
+      if (!b || typeof b !== "object" || !b.order || typeof b.order !== "object") {
+        return failImport(`跨批次订单 batches[${i}] 缺少有效的 order 字段`);
+      }
+      if (!Array.isArray(b.order.parts) || b.order.parts.length === 0) {
+        return failImport(`跨批次订单 batches[${i}].order.parts 必须为非空数组`);
+      }
+    }
+    const probe = state.engine.callJson(8, rawText);
+    if (!probe.ok) {
+      return failImport(`协议校验拒绝 (${probe.error_code || "ProtocolError"})：${probe.error_message || "字段不合法"}`);
+    }
+    showGlobalError("");
+    state.compareOrderE = obj;
+    state.compareDataset = "case_e";
+    switchMode("compare");
+    return { ok: true, kind: "cross_batch_order" };
+  }
+
+  return failImport(`不支持导入的文档类型 "${String(obj.kind ?? "缺失")}"（仅支持 single_board_order / multi_board_order / cross_batch_order）`);
+}
+
   // Local JSON import (100% browser-local, never uploaded)
   dom.fileImport.addEventListener("change", async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1371,23 +1675,9 @@ function wireStaticEvents() {
     if (!file) return;
     try {
       const text = await file.text();
-      const obj = JSON.parse(text);
-      if (obj.kind === "single_board_order") {
-        state.singleOrder = obj;
-        switchMode("replay");
-      } else if (obj.kind === "multi_board_order") {
-        state.compareOrderC = obj;
-        state.compareDataset = "case_c";
-        switchMode("compare");
-      } else if (obj.kind === "cross_batch_order") {
-        state.compareOrderE = obj;
-        state.compareDataset = "case_e";
-        switchMode("compare");
-      } else {
-        showGlobalError(`不支持导入的文档类型: ${obj.kind || "未知"}（支持 single_board_order / multi_board_order / cross_batch_order）`);
-      }
-    } catch (err) {
-      showGlobalError(`JSON 导入解析失败: ${err.message}`);
+      importOrderJsonText(text);
+    } catch (_) {
+      showGlobalError("本地文件读取失败，请确认文件可读后重试。当前仍保留上一份有效方案。");
     }
   });
 }
