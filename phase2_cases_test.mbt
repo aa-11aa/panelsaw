@@ -1,0 +1,853 @@
+///|
+test "phase2 case 1: cross-order remnant reuse (1000x500 -> 600x500 -> 300x500)" {
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let init_snap = inv.clone()
+
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let recovery = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+
+  // Order A: 600x500
+  let order_a : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-A",
+    parts: [
+      {
+        part: { id: "A1", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (plan_a, closing_a) = @panelsaw.plan_batch(
+    inv,
+    order_a,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(plan_a.status, Complete)
+  assert_eq(plan_a.stats.delivered_parts_area, 300000L)
+  assert_eq(plan_a.stats.kerf_loss, 1500L)
+  assert_eq(plan_a.stats.recovered_remnant_area, 198500L)
+  assert_eq(plan_a.stats.scrap_area, 0L)
+  assert_eq(plan_a.assignments.length(), 1)
+  assert_eq(plan_a.assignments[0].recovered_remnants.length(), 1)
+  let rem_a = plan_a.assignments[0].recovered_remnants[0]
+  assert_eq(rem_a.width, 397)
+  assert_eq(rem_a.height, 500)
+  let commit_a = inv.commit_batch([], order_a, plan_a, closing_a)
+  assert_true(commit_a.is_valid)
+  assert_eq(commit_a.area_balance_error, 0L)
+
+  // Order B: 300x500 reusing Order A's 397x500 remnant; must consume 0 new boards
+  let order_b : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-B",
+    parts: [
+      {
+        part: { id: "B1", width: 300, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (plan_b, closing_b) = @panelsaw.plan_batch(
+    inv,
+    order_b,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(plan_b.status, Complete)
+  assert_eq(plan_b.stats.consumed_new_board_count, 0)
+  assert_eq(plan_b.stats.consumed_new_board_area, 0L)
+  assert_eq(plan_b.stats.consumed_remnant_count, 1)
+  assert_eq(plan_b.stats.consumed_remnant_area, 198500L)
+  assert_eq(plan_b.stats.delivered_parts_area, 150000L)
+  assert_eq(plan_b.stats.kerf_loss, 1500L)
+  assert_eq(plan_b.stats.recovered_remnant_area, 0L)
+  assert_eq(plan_b.stats.scrap_area, 47000L)
+  assert_eq(plan_b.stats.closing_available_area, 0L)
+  assert_eq(plan_b.assignments[0].scrap_records.length(), 1)
+  assert_eq(plan_b.assignments[0].scrap_records[0].rect.width, 94)
+  assert_eq(plan_b.assignments[0].scrap_records[0].rect.height, 500)
+  let commit_b = inv.commit_batch([], order_b, plan_b, closing_b)
+  assert_true(commit_b.is_valid)
+  assert_eq(commit_b.area_balance_error, 0L)
+
+  // Independent cumulative cross-batch ledger verification:
+  // 500000 = 300000 + 150000 + 1500 + 1500 + 47000
+  let seq_val = @panelsaw.validate_multi_batch_sequence(init_snap, [
+    {
+      added_new_boards: [],
+      order: order_a,
+      plan: plan_a,
+      closing_inventory: closing_a,
+    },
+    {
+      added_new_boards: [],
+      order: order_b,
+      plan: plan_b,
+      closing_inventory: closing_b,
+    },
+  ])
+  assert_true(seq_val.is_valid)
+  assert_eq(seq_val.area_balance_error, 0L)
+  match seq_val.recomputed_stats {
+    Some(st) => {
+      assert_eq(st.opening_available_area, 500000L)
+      assert_eq(st.delivered_parts_area, 450000L)
+      assert_eq(st.kerf_loss, 3000L)
+      assert_eq(st.scrap_area, 47000L)
+      assert_eq(st.closing_available_area, 0L)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "phase2 case 2: recovery threshold boundaries (99/100/101 width and exact/minus-1 area)" {
+  // Strict width & height threshold = 100 mm, swap explicitly forbidden.
+  let rules_w = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+  let r99 : @panelsaw.Rect = { x: 0, y: 0, width: 99, height: 500, }
+  let r100 : @panelsaw.Rect = { x: 0, y: 0, width: 100, height: 500, }
+  let r101 : @panelsaw.Rect = { x: 0, y: 0, width: 101, height: 500, }
+
+  assert_false(@panelsaw.classify_remnant(r99, NoGrain, rules_w))
+  assert_true(@panelsaw.classify_remnant(r100, NoGrain, rules_w))
+  assert_true(@panelsaw.classify_remnant(r101, NoGrain, rules_w))
+
+  // Area threshold exact equality (50000 mm^2) vs 1 mm^2 short (50001 mm^2)
+  let rules_area_eq = @panelsaw.RecoveryRules::strict(100, 100, 50000L)
+  let rules_area_plus1 = @panelsaw.RecoveryRules::strict(100, 100, 50001L)
+  assert_true(@panelsaw.classify_remnant(r100, NoGrain, rules_area_eq))
+  assert_false(@panelsaw.classify_remnant(r100, NoGrain, rules_area_plus1))
+
+  // Verify swap-enabled only works for NoGrain, never for directional grain
+  let rules_swap : @panelsaw.RecoveryRules = {
+    min_width: 200,
+    min_height: 100,
+    min_area: 0L,
+    allow_swap_dimensions: true,
+  }
+  let tall_narrow : @panelsaw.Rect = { x: 0, y: 0, width: 100, height: 300, }
+  assert_true(@panelsaw.classify_remnant(tall_narrow, NoGrain, rules_swap))
+  assert_false(
+    @panelsaw.classify_remnant(tall_narrow, VerticalGrain, rules_swap),
+  )
+}
+
+///|
+test "phase2 case 3: duplicate remnant consumption across two subsequent orders rejected" {
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let recovery = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+
+  // Order A produces 397x500 remnant
+  let order_a : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-A",
+    parts: [
+      {
+        part: { id: "A1", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (plan_a, closing_a) = @panelsaw.plan_batch(
+    inv,
+    order_a,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_true(inv.commit_batch([], order_a, plan_a, closing_a).is_valid)
+  let rem_id = plan_a.assignments[0].recovered_remnants[0].id
+
+  // Order B validly consumes the 397x500 remnant
+  let order_b : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-B",
+    parts: [
+      {
+        part: { id: "B1", width: 300, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let snap_before_b = inv.clone()
+  let (plan_b, closing_b) = @panelsaw.plan_batch(
+    inv,
+    order_b,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_true(inv.commit_batch([], order_b, plan_b, closing_b).is_valid)
+
+  // Order C maliciously attempts to consume the SAME remnant again using a plan generated
+  // from the stale pre-B snapshot.
+  let order_c : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-C",
+    parts: [
+      {
+        part: { id: "C1", width: 300, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (forged_plan_c, forged_closing_c) = @panelsaw.plan_batch(
+    snap_before_b,
+    order_c,
+    RemnantFirst,
+    VerticalFirst,
+  )
+
+  // Independent validator rejects second consumption of rem_id in ORDER-C
+  let inv_before_c = inv.clone()
+  let res_c = inv.commit_batch([], order_c, forged_plan_c, forged_closing_c)
+  assert_false(res_c.is_valid)
+  assert_eq(res_c.issues[0].code, StockAlreadyConsumed)
+  assert_eq(res_c.issues[0].stock_id, Some(rem_id))
+  assert_eq(res_c.issues[0].batch_id, Some("ORDER-C"))
+  // Atomic commit guarantee: failed commit leaves inventory completely untouched
+  assert_eq(inv, inv_before_c)
+}
+
+///|
+test "phase2 case 4: strategy difference (NewStockFirst vs RemnantFirst)" {
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B-NEW", 1000, 500, "MDF", 18),
+    )
+    is Ok(_),
+  )
+  let seed_rem : @panelsaw.StockItem = {
+    id: "R-EXIST",
+    kind: ReusableRemnant,
+    origin_board_id: "B-PREV",
+    source_batch_id: "ORDER-PREV",
+    source_node_id: Some(2),
+    parent_stock_id: Some("B-PREV"),
+    width: 397,
+    height: 500,
+    material: "MDF",
+    thickness: 18,
+    grain: NoGrain,
+    status: Available,
+    is_trimmed: true,
+  }
+  assert_true(inv.add_remnant(seed_rem) is Ok(_))
+  let inv_before = inv.clone()
+
+  let order : @panelsaw.BatchOrder = {
+    batch_id: "ORDER-CMP",
+    parts: [
+      {
+        part: { id: "D1", width: 300, height: 500, allow_rotate: false, },
+        material: "MDF",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+
+  let cmp = @panelsaw.compare_strategies(inv, order, strategy_pairs=[
+    (NewStockFirst, VerticalFirst),
+    (RemnantFirst, VerticalFirst),
+    (BestFit, VerticalFirst),
+  ])
+  // Snapshot isolation: original inventory must remain completely unmodified
+  assert_eq(inv, inv_before)
+  assert_eq(cmp.entries.length(), 3)
+
+  let e_new = cmp.entries[0]
+  let e_rem = cmp.entries[1]
+  assert_eq(e_new.plan.status, Complete)
+  assert_eq(e_rem.plan.status, Complete)
+  assert_true(e_new.validation.is_valid)
+  assert_true(e_rem.validation.is_valid)
+  assert_eq(e_new.validation.area_balance_error, 0L)
+  assert_eq(e_rem.validation.area_balance_error, 0L)
+
+  // NewStockFirst consumes B-NEW (500000 mm^2), leaves R-EXIST untouched
+  assert_eq(e_new.plan.stats.consumed_new_board_count, 1)
+  assert_eq(e_new.plan.stats.consumed_new_board_area, 500000L)
+  assert_eq(e_new.plan.stats.consumed_remnant_count, 0)
+  assert_eq(e_new.projected_inventory.get("B-NEW").unwrap().status, Consumed)
+  assert_eq(e_new.projected_inventory.get("R-EXIST").unwrap().status, Available)
+
+  // RemnantFirst consumes R-EXIST (198500 mm^2), preserves B-NEW intact
+  assert_eq(e_rem.plan.stats.consumed_new_board_count, 0)
+  assert_eq(e_rem.plan.stats.consumed_new_board_area, 0L)
+  assert_eq(e_rem.plan.stats.consumed_remnant_count, 1)
+  assert_eq(e_rem.projected_inventory.get("B-NEW").unwrap().status, Available)
+  assert_eq(e_rem.projected_inventory.get("R-EXIST").unwrap().status, Consumed)
+
+  // Deterministic ranking prefers zero new-stock consumption (RemnantFirst / BestFit over NewStockFirst)
+  let best = cmp.entries[cmp.best_index.unwrap()]
+  assert_eq(best.plan.stats.consumed_new_board_area, 0L)
+}
+
+///|
+test "phase2 case 5: continuous 3-batch lineage flow and cumulative area conservation" {
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B-ROOT", 1200, 600, "BIRCH", 15),
+    )
+    is Ok(_),
+  )
+  let init_snap = inv.clone()
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let recovery = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+
+  // Batch 1: cut 400x600 -> recovers R1 (797x600)
+  let o1 : @panelsaw.BatchOrder = {
+    batch_id: "BCH-1",
+    parts: [
+      {
+        part: { id: "P1", width: 400, height: 600, allow_rotate: false, },
+        material: "BIRCH",
+        thickness: 15,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (p1, c1) = @panelsaw.plan_batch(inv, o1, RemnantFirst, VerticalFirst)
+  assert_true(inv.commit_batch([], o1, p1, c1).is_valid)
+  let r1_id = p1.assignments[0].recovered_remnants[0].id
+  assert_eq(p1.assignments[0].recovered_remnants[0].width, 797)
+
+  // Batch 2: reuse R1 (797x600), cut 300x600 -> recovers R2 (494x600)
+  let o2 : @panelsaw.BatchOrder = {
+    batch_id: "BCH-2",
+    parts: [
+      {
+        part: { id: "P2", width: 300, height: 600, allow_rotate: false, },
+        material: "BIRCH",
+        thickness: 15,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (p2, c2) = @panelsaw.plan_batch(inv, o2, RemnantFirst, VerticalFirst)
+  assert_true(inv.commit_batch([], o2, p2, c2).is_valid)
+  let r2_id = p2.assignments[0].recovered_remnants[0].id
+  assert_eq(p2.assignments[0].recovered_remnants[0].width, 494)
+
+  // Batch 3: reuse R2 (494x600), cut 250x600 -> recovers R3 (241x600)
+  let o3 : @panelsaw.BatchOrder = {
+    batch_id: "BCH-3",
+    parts: [
+      {
+        part: { id: "P3", width: 250, height: 600, allow_rotate: false, },
+        material: "BIRCH",
+        thickness: 15,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (p3, c3) = @panelsaw.plan_batch(inv, o3, RemnantFirst, VerticalFirst)
+  assert_true(inv.commit_batch([], o3, p3, c3).is_valid)
+  let r3_id = p3.assignments[0].recovered_remnants[0].id
+  assert_eq(p3.assignments[0].recovered_remnants[0].width, 241)
+
+  // Verify complete lineage chain: R3 -> R2 -> R1 -> B-ROOT
+  let lineage = inv.trace_lineage(r3_id)
+  assert_eq(lineage, Ok([r3_id, r2_id, r1_id, "B-ROOT"]))
+  assert_eq(inv.get(r3_id).unwrap().origin_board_id, "B-ROOT")
+
+  // Cumulative 3-batch area conservation:
+  // 1200*600 = 720000 = (240000 + 180000 + 150000) + (1800*3) + 0 + (241*600)
+  // 720000 = 570000 + 5400 + 144600
+  let seq_val = @panelsaw.validate_multi_batch_sequence(init_snap, [
+    { added_new_boards: [], order: o1, plan: p1, closing_inventory: c1, },
+    { added_new_boards: [], order: o2, plan: p2, closing_inventory: c2, },
+    { added_new_boards: [], order: o3, plan: p3, closing_inventory: c3, },
+  ])
+  assert_true(seq_val.is_valid)
+  assert_eq(seq_val.area_balance_error, 0L)
+  match seq_val.recomputed_stats {
+    Some(st) => {
+      assert_eq(st.opening_available_area, 720000L)
+      assert_eq(st.delivered_parts_area, 570000L)
+      assert_eq(st.kerf_loss, 5400L)
+      assert_eq(st.scrap_area, 0L)
+      assert_eq(st.closing_available_area, 144600L)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "phase2: material, thickness, grain restrictions, and multi-board different sizes" {
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board(
+        "B-OAK-18-H",
+        1000,
+        500,
+        "OAK",
+        18,
+        grain=HorizontalGrain,
+      ),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board(
+        "B-WALNUT-18",
+        800,
+        400,
+        "WALNUT",
+        18,
+        grain=NoGrain,
+      ),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board(
+        "B-OAK-25",
+        900,
+        500,
+        "OAK",
+        25,
+        grain=NoGrain,
+      ),
+    )
+    is Ok(_),
+  )
+
+  let order : @panelsaw.BatchOrder = {
+    batch_id: "MIX-1",
+    parts: [
+      // Matches B-OAK-18-H unrotated (Horizontal == Horizontal)
+      {
+        part: { id: "OAK-H", width: 400, height: 200, allow_rotate: true, },
+        material: "OAK",
+        thickness: 18,
+        grain: HorizontalGrain,
+      },
+      // Matches B-OAK-18-H ONLY rotated 90 deg (Vertical vs Horizontal, allow_rotate=true -> 200x400)
+      {
+        part: { id: "OAK-V-ROT", width: 400, height: 200, allow_rotate: true, },
+        material: "OAK",
+        thickness: 18,
+        grain: VerticalGrain,
+      },
+      // Matches B-WALNUT-18
+      {
+        part: { id: "WAL-1", width: 500, height: 300, allow_rotate: false, },
+        material: "WALNUT",
+        thickness: 18,
+        grain: NoGrain,
+      },
+      // Incompatible thickness (OAK 12mm does not exist)
+      {
+        part: {
+          id: "OAK-12-MISS",
+          width: 200,
+          height: 200,
+          allow_rotate: true,
+        },
+        material: "OAK",
+        thickness: 12,
+        grain: NoGrain,
+      },
+      // Incompatible grain (Vertical vs Horizontal with allow_rotate=false)
+      {
+        part: {
+          id: "OAK-V-NOROT",
+          width: 200,
+          height: 200,
+          allow_rotate: false,
+        },
+        material: "OAK",
+        thickness: 18,
+        grain: VerticalGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+
+  let (plan, closing) = @panelsaw.plan_batch(inv, order, BestFit, VerticalFirst)
+  assert_eq(plan.status, Partial)
+  assert_eq(plan.stats.delivered_part_count, 3)
+  assert_eq(plan.unplaced_part_ids, ["OAK-12-MISS", "OAK-V-NOROT"])
+  let v = @panelsaw.validate_batch_transition(inv, [], order, plan, closing)
+  assert_true(v.is_valid)
+  assert_eq(v.area_balance_error, 0L)
+
+  // Verify determinism across repeated runs
+  let (plan2, closing2) = @panelsaw.plan_batch(
+    inv,
+    order,
+    BestFit,
+    VerticalFirst,
+  )
+  assert_eq(plan, plan2)
+  assert_eq(closing, closing2)
+}
+
+///|
+test "phase2: remnant no double-trim default vs explicit retrim" {
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "PLY", 18),
+    )
+    is Ok(_),
+  )
+  let order1 : @panelsaw.BatchOrder = {
+    batch_id: "TRIM-1",
+    parts: [
+      {
+        part: { id: "T1", width: 400, height: 480, allow_rotate: false, },
+        material: "PLY",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::uniform_trim(3, 10, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  // Usable = 980x480, cut 400x480 -> remnant 577x480 (already trimmed!)
+  let (p1, c1) = @panelsaw.plan_batch(inv, order1, RemnantFirst, VerticalFirst)
+  assert_true(inv.commit_batch([], order1, p1, c1).is_valid)
+  assert_eq(p1.stats.trim_loss, 29600L)
+
+  // Batch 2 with NoRetrim: 577x480 part fits with 0 trim_loss and 0 cuts!
+  let order2_no_retrim : @panelsaw.BatchOrder = {
+    batch_id: "TRIM-2A",
+    parts: [
+      {
+        part: { id: "T2", width: 577, height: 480, allow_rotate: false, },
+        material: "PLY",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::uniform_trim(3, 10, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (p2a, c2a) = @panelsaw.plan_batch(
+    inv,
+    order2_no_retrim,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(p2a.status, Complete)
+  assert_eq(p2a.stats.trim_loss, 0L)
+  assert_true(
+    @panelsaw.validate_batch_transition(inv, [], order2_no_retrim, p2a, c2a).is_valid,
+  )
+
+  // Batch 2 with ExplicitRetrim(5,5,5,5): usable = 567x470, trim_loss = 577*480 - 567*470 = 10470
+  let order2_retrim : @panelsaw.BatchOrder = {
+    batch_id: "TRIM-2B",
+    parts: [
+      {
+        part: { id: "T2B", width: 567, height: 470, allow_rotate: false, },
+        material: "PLY",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::uniform_trim(3, 10, 2),
+    remnant_trim: ExplicitRetrim(5, 5, 5, 5),
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (p2b, c2b) = @panelsaw.plan_batch(
+    inv,
+    order2_retrim,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(p2b.status, Complete)
+  assert_eq(p2b.stats.trim_loss, 10470L)
+  let v2b = @panelsaw.validate_batch_transition(
+    inv,
+    [],
+    order2_retrim,
+    p2b,
+    c2b,
+  )
+  assert_true(v2b.is_valid)
+  assert_eq(v2b.area_balance_error, 0L)
+}
+
+///|
+test "phase2 counterexamples: lineage tampering, cycle, fabricated inventory, wrong classification, overflow" {
+  // 1. Tampered remnant origin_board_id & parent_stock_id
+  let inv = @panelsaw.Inventory::new()
+  assert_true(
+    inv.add_new_board(
+      @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18),
+    )
+    is Ok(_),
+  )
+  let order : @panelsaw.BatchOrder = {
+    batch_id: "TAMPER-1",
+    parts: [
+      {
+        part: { id: "P1", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (plan, closing) = @panelsaw.plan_batch(
+    inv,
+    order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+
+  // 1a. Tamper recovered remnant origin_board_id -> LineageOriginMismatch
+  let bad_rem_origin = {
+    ..plan.assignments[0].recovered_remnants[0],
+    origin_board_id: "FAKE-BOARD",
+  }
+  let plan_bad_origin : @panelsaw.MultiBoardPlan = {
+    ..plan,
+    assignments: [
+      { ..plan.assignments[0], recovered_remnants: [bad_rem_origin], },
+    ],
+  }
+  let r_orig = @panelsaw.validate_batch_transition(
+    inv,
+    [],
+    order,
+    plan_bad_origin,
+    closing,
+  )
+  assert_false(r_orig.is_valid)
+  assert_eq(r_orig.issues[0].code, LineageOriginMismatch)
+
+  // 1b. Tamper recovered remnant into scrap -> RemnantClassificationError
+  let rem_leaf = plan.assignments[0].cut_plan.tree.remnant_nodes()[0]
+  let plan_bad_class : @panelsaw.MultiBoardPlan = {
+    ..plan,
+    assignments: [
+      {
+        ..plan.assignments[0],
+        recovered_remnants: [],
+        scrap_records: [
+          {
+            stock_id: "B1",
+            node_id: rem_leaf.id,
+            rect: rem_leaf.rect,
+            area: @panelsaw.rect_area(rem_leaf.rect),
+          },
+        ],
+      },
+    ],
+  }
+  let r_cls = @panelsaw.validate_batch_transition(
+    inv,
+    [],
+    order,
+    plan_bad_class,
+    closing,
+  )
+  assert_false(r_cls.is_valid)
+  assert_eq(r_cls.issues[0].code, RemnantClassificationError)
+
+  // 1c. Fabricated extra stock item injected into closing inventory -> FabricatedInventory
+  let closing_fake = closing.clone()
+  closing_fake.items.push(
+    @panelsaw.StockItem::new_board("B-PHANTOM", 500, 500, "OAK", 18),
+  )
+  let r_fab = @panelsaw.validate_batch_transition(
+    inv,
+    [],
+    order,
+    plan,
+    closing_fake,
+  )
+  assert_false(r_fab.is_valid)
+  assert_eq(r_fab.issues[0].code, FabricatedInventory)
+
+  // 1d. Lineage cycle in opening inventory -> LineageCycleDetected
+  let cyc_inv : @panelsaw.Inventory = {
+    items: [
+      {
+        id: "R-A",
+        kind: ReusableRemnant,
+        origin_board_id: "B0",
+        source_batch_id: "X",
+        source_node_id: Some(1),
+        parent_stock_id: Some("R-B"),
+        width: 300,
+        height: 300,
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+        status: Available,
+        is_trimmed: true,
+      },
+      {
+        id: "R-B",
+        kind: ReusableRemnant,
+        origin_board_id: "B0",
+        source_batch_id: "X",
+        source_node_id: Some(2),
+        parent_stock_id: Some("R-A"),
+        width: 300,
+        height: 300,
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+        status: Available,
+        is_trimmed: true,
+      },
+    ],
+  }
+  assert_true(cyc_inv.trace_lineage("R-A") is Err(_))
+  let r_cyc = @panelsaw.validate_batch_transition(
+    cyc_inv,
+    [],
+    order,
+    plan,
+    closing,
+  )
+  assert_false(r_cyc.is_valid)
+  assert_eq(r_cyc.issues[0].code, LineageCycleDetected)
+
+  // 1e. Scrapped material rejected on add_remnant
+  let scrapped_item : @panelsaw.StockItem = {
+    ..plan.assignments[0].recovered_remnants[0],
+    id: "R-SCRAP",
+    status: Scrapped,
+  }
+  assert_true(inv.add_remnant(scrapped_item) is Err(_))
+
+  // 1f. Illegal grain rotation caught independently by batch validator
+  let g_inv = @panelsaw.Inventory::new()
+  assert_true(
+    g_inv.add_new_board(
+      @panelsaw.StockItem::new_board(
+        "BG",
+        1000,
+        500,
+        "OAK",
+        18,
+        grain=HorizontalGrain,
+      ),
+    )
+    is Ok(_),
+  )
+  let g_order : @panelsaw.BatchOrder = {
+    batch_id: "GRAIN-BAD",
+    parts: [
+      {
+        part: { id: "GP", width: 200, height: 400, allow_rotate: true, },
+        material: "OAK",
+        thickness: 18,
+        grain: HorizontalGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  // Plan with VerticalGrain (so GP rotates 90 deg -> 400x200), then validate against HorizontalGrain order!
+  let g_order_alt : @panelsaw.BatchOrder = {
+    ..g_order,
+    parts: [{ ..g_order.parts[0], grain: VerticalGrain, }],
+  }
+  let (g_plan, g_closing) = @panelsaw.plan_batch(
+    g_inv,
+    g_order_alt,
+    NewStockFirst,
+    VerticalFirst,
+  )
+  assert_eq(g_plan.status, Complete)
+  let r_grain = @panelsaw.validate_batch_transition(
+    g_inv,
+    [],
+    g_order,
+    g_plan,
+    g_closing,
+  )
+  assert_false(r_grain.is_valid)
+  assert_eq(r_grain.issues[0].code, IllegalGrainRotation)
+
+  // 1g. Overflow-safe Int64 addition check
+  assert_eq(@panelsaw.checked_add_i64(@panelsaw.MAX_SAFE_AREA, 1L), None)
+  assert_eq(@panelsaw.checked_add_i64(-1L, 10L), None)
+  assert_eq(@panelsaw.checked_add_i64(500000L, 250000L), Some(750000L))
+
+  // 1h. No feasible stock returns NoPlanFound and is rejected by validator
+  let empty_inv = @panelsaw.Inventory::new()
+  let (no_plan, no_closing) = @panelsaw.plan_batch(
+    empty_inv,
+    order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(no_plan.status, NoPlanFound)
+  assert_eq(no_plan.unplaced_part_ids, ["P1"])
+  assert_false(
+    @panelsaw.validate_batch_transition(
+      empty_inv,
+      [],
+      order,
+      no_plan,
+      no_closing,
+    ).is_valid,
+  )
+}
