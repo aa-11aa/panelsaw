@@ -1,6 +1,6 @@
 # PanelSaw
 
-**Staged Guillotine Panel Cutting Planner, Multi-Board Remnant Reuse Engine, Independent Replay Validator, Protocol v1 & Static SVG/CLI** (Phase 1 + Phase 2 + Phase 3A)
+**Staged Guillotine Panel Cutting Planner, Multi-Board Remnant Reuse Engine, Independent Replay Validator, Protocol v1, CLI & Wasm Browser Workbench** (Phase 1 + Phase 2 + Phase 3A + Phase 3B)
 
 PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under industrial 2-stage and 3-stage guillotine process constraints, multi-board / multi-remnant inventory tracking, and exact integer area conservation.
 
@@ -31,7 +31,12 @@ PanelSaw is a pure-MoonBit library for rectangular sheet / panel cutting under i
 - **Step-by-Step Cut Replay (`replay/`, JS + Wasm)**: Incremental cut-by-cut replay model (`Step 0` + cut deltas + `reconstruct_frame` supporting forward, jump, and backward inspection) with per-step active-panel `0 mm²` area conservation and independent validator parity.
 - **Static SVG Generator (`render/`, JS + Wasm)**: Pure-MoonBit proportional SVG renderer with four-side trim, kerf regions (plus visual hairline guides when narrow), finished parts, classified reusable remnants & hatched scrap, numbered stage-tagged cut lines, XML escaping, zero scripts/external assets, and prominent `INVALID / 校验失败` diagnostics on invalid plans.
 - **Scriptable CLI (`cmd/panelsaw/`, JS + Node.js)**: Thin `extern "js"` file/CLI/exit-code adapter wrapping the pure-MoonBit engine (`check`, `plan`, `validate`, `compare`, `svg`, `replay`, `batch`), with strict `stdout`/`stderr` separation, `--force` overwrite protection, same-path protection, and deterministic exit codes (`0` / `1` / `2`).
-- **Examples & Docs (`examples/`, `docs/`)**: Public synthetic judge demonstration inputs (Cases A–D), [Protocol v1 specification](docs/protocol-v1.md), and [CLI & Examples guide](docs/cli-and-examples.md).
+- **Examples & Docs (`examples/`, `docs/`)**: Public synthetic judge demonstration inputs (Cases A–E), [Protocol v1 specification](docs/protocol-v1.md), [CLI & Examples guide](docs/cli-and-examples.md), and [Web Workbench & Wasm guide](docs/web-demo.md).
+
+### Phase 3B (Interactive Browser Workbench powered by MoonBit Wasm)
+- **Standard Linear-Memory Wasm Engine (`web_bridge/`, JS + Wasm)**: MoonBit `foreign_library` exporting a lossless UTF-16 Int32 ABI (`in_reset`, `in_push_u16`, `run_op`, `out_len`, `out_get_u16`) with zero external Wasm imports and zero experimental Wasm-GC requirements.
+- **Static Industrial Workbench (`web/`)**: Pure HTML/CSS/ES-Module JS (zero framework, zero CDN, GitHub Pages subpath ready) covering real step-by-step cut playback (Case A), cross-order remnant lineage & area ledger (Case B), 3-strategy comparison & cross-batch early-abort diagnostics (Cases C & E), unexecutable cut conflict diagnostics (Case D), live parameter editing, local JSON import/export, and SVG download.
+- **Build, Preview & Parity Scripts (`scripts/`)**: `build_web.mjs`, `serve_web.mjs`, `cli_regression.mjs` (20 cases), and `wasm_cli_parity.mjs` (8 Wasm-vs-CLI exact parity checks).
 
 ## Module Layout
 
