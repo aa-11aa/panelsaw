@@ -3,6 +3,10 @@ name: Deploy PanelSaw Web Demo (Manual)
 on:
   workflow_dispatch:
 
+env:
+  MOONBIT_VERSION: "1.0.0-rc2+ca74ebe6d"
+  NODE_VERSION: "24.21.0"
+
 permissions:
   contents: read
   pages: write
@@ -19,20 +23,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup pinned Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ env.NODE_VERSION }}
 
-      - name: Install MoonBit toolchain
+      - name: Install pinned MoonBit toolchain
         shell: bash
         run: |
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          set -euo pipefail
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "$MOONBIT_VERSION"
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
-      - name: Build MoonBit Wasm engine and static web bundle
+      - name: Verify pinned versions and build static web bundle
+        shell: bash
         run: |
+          set -euo pipefail
           moon version --all
+          moonc -v | grep -F "v1.0.0-rc2+ca74ebe6d"
+          test "$(node --version)" = "v24.21.0"
           moon build --target wasm --release
           node scripts/build_web.mjs
 

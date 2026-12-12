@@ -14,11 +14,40 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 - **Cross-Order Remnant Reuse & Multi-Strategy Comparison**: Tracks stock lineage (`NewBoard → ReusableRemnant → Scrap`), enforces strict `>=` recovery thresholds, and compares `NewStockFirst`, `RemnantFirst`, and `BestFit` on isolated inventory snapshots using `BusinessScore`.
 - **Protocol v1, CLI, Static SVG & Wasm Web Workbench**: Strict JSON Protocol v1 (`protocol/`), step-by-step replay (`replay/`), offline SVG renderer (`render/`), Node.js CLI (`cmd/panelsaw/`), and standard linear-memory Wasm browser bridge (`web_bridge/` + `web/`).
 
-## Minimal Library Example
+## Toolchain Requirements
 
+- **MoonBit**: `moonc >= 1.0.0-rc1` (verified on `moonc v1.0.0-rc2+ca74ebe6d` & `moon 0.1.20261207`).
+  ```bash
+  curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "1.0.0-rc2+ca74ebe6d"
+  ```
+- **Node.js**: `22+` (verified & pinned in CI on `v24.21.0`).
+
+## Standalone Consumer Quickstart (Local Workspace / Unpacked Archive)
+
+> `aa-11aa/panelsaw` is a pre-release candidate and is not yet published to the Mooncakes registry. To test from a fresh empty directory using a local clone or unpacked candidate archive placed at `my_workspace/panelsaw/`:
+
+1. `my_workspace/moon.work`:
+```
+members = ["panelsaw", "consumer"]
+```
+
+2. `my_workspace/consumer/moon.mod`:
+```
+name = "local/panelsaw_demo"
+version = "0.1.0"
+import { "aa-11aa/panelsaw@0.1.0" }
+```
+
+3. `my_workspace/consumer/moon.pkg`:
+```
+import { "aa-11aa/panelsaw" }
+pkgtype(kind: "executable")
+```
+
+4. `my_workspace/consumer/main.mbt`:
 ```moonbit nocheck
 ///|
-fn demo() -> Unit {
+fn main {
   let board : @panelsaw.Board = { width: 1000, height: 500, }
   let rules = @panelsaw.CutRules::simple(3, 2)
   let parts : Array[@panelsaw.Part] = [
@@ -31,12 +60,25 @@ fn demo() -> Unit {
     parts,
     VerticalFirst,
   )
-  // validation.is_valid == true, validation.area_balance_error == 0L
   println(
-    "valid=\{validation.is_valid}, err=\{validation.area_balance_error}, cuts=\{plan.stats.cut_count}",
+    "valid=\{validation.is_valid} err=\{validation.area_balance_error} cuts=\{plan.stats.cut_count} parts_area=\{plan.stats.parts_area} kerf=\{plan.stats.kerf_loss}",
   )
 }
 ```
+
+5. Run on both JS and Wasm:
+```bash
+cd my_workspace/consumer
+moon run --target js .
+moon run --target wasm .
+```
+
+Expected output (identical on JS and Wasm):
+```text
+valid=true err=0 cuts=1 parts_area=498500 kerf=1500
+```
+
+*(Post-publish registry usage, pending publication verification: add `import { "aa-11aa/panelsaw@0.1.0" }` to `moon.mod` and run `moon update` without a local `moon.work`.)*
 
 ## Verified Benchmarks & Scope
 

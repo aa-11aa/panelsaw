@@ -72,15 +72,47 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 5. 工具链要求与安装
 
-- **MoonBit 工具链**：需要 `moonc >= 1.0.0-rc1`（本仓在 `moonc v1.0.0-rc2+ca74ebe6d` 与 `moon 0.1.20261207` 上完成全部验证）。
-- **Node.js**：用于运行 JS CLI、网页构建/预览脚本与回归脚本（本仓在 `Node.js v24.21.0` 上验证，兼容 Node.js 20+）。
+- **MoonBit 工具链**：需要 `moonc >= 1.0.0-rc1`。本仓已完整验证的精确工具链版本为：
+  - `moonc v1.0.0-rc2+ca74ebe6d (2026-12-04)`
+  - `moon 0.1.20261207 (454d7df 2026-12-07)`
+  - Linux / macOS 官方固定版本安装命令：
+    ```bash
+    curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "1.0.0-rc2+ca74ebe6d"
+    ```
+  - Windows 官方安装方式见 [MoonBit 官方文档](https://www.moonbitlang.com/download/)。
+- **Node.js**：需要 Node.js 22+（支持原生 `WebSocket` 与 `TextDecoder`），本仓及 CI 固定验证版本为 **`Node.js v24.21.0`**。
 
 ---
 
-## 6. 最小 MoonBit 库调用示例
+## 6. 独立工程开箱调用示例（可直接复制运行）
 
+> **发布状态提示**：`aa-11aa/panelsaw` 尚未发布至 Mooncakes 注册表。以下提供基于**本地源码/解包候选归档**的 MoonBit RC2 工作区完整步骤；正式发布后亦可通过注册表依赖使用（待注册表发布后验证）。
+
+### 步骤 1：在空目录创建独立工作区
+
+假设你已将 PanelSaw 源码或候选 ZIP 解包至 `my_workspace/panelsaw/`，在 `my_workspace/` 中创建 `moon.work` 与消费工程 `consumer/`：
+
+**`my_workspace/moon.work`**
+```
+members = ["panelsaw", "consumer"]
+```
+
+**`my_workspace/consumer/moon.mod`**
+```
+name = "local/panelsaw_demo"
+version = "0.1.0"
+import { "aa-11aa/panelsaw@0.1.0" }
+```
+
+**`my_workspace/consumer/moon.pkg`**
+```
+import { "aa-11aa/panelsaw" }
+pkgtype(kind: "executable")
+```
+
+**`my_workspace/consumer/main.mbt`**
 ```moonbit
-fn demo() -> Unit {
+fn main {
   let board : @panelsaw.Board = { width: 1000, height: 500 }
   let rules = @panelsaw.CutRules::simple(3, 2)
   let parts : Array[@panelsaw.Part] = [
@@ -93,11 +125,27 @@ fn demo() -> Unit {
     parts,
     VerticalFirst,
   )
-  // validation.is_valid == true, validation.area_balance_error == 0L
-  // plan.stats: parts_area = 498500L, kerf_loss = 1500L
-  println("valid=\{validation.is_valid}, err=\{validation.area_balance_error}, cuts=\{plan.stats.cut_count}")
+  println(
+    "valid=\{validation.is_valid} err=\{validation.area_balance_error} cuts=\{plan.stats.cut_count} parts_area=\{plan.stats.parts_area} kerf=\{plan.stats.kerf_loss}",
+  )
 }
 ```
+
+### 步骤 2：分别在 JS 与 Wasm 后端运行
+
+```bash
+cd my_workspace/consumer
+moon run --target js .
+moon run --target wasm .
+```
+
+### 实际预期输出（双后端完全一致）
+
+```text
+valid=true err=0 cuts=1 parts_area=498500 kerf=1500
+```
+
+> *正式上架 Mooncakes 注册表后（待发布验证）*：外部独立工程无需 `moon.work`，只需在 `moon.mod` 中声明 `import { "aa-11aa/panelsaw@0.1.0" }` 并执行 `moon update` 即可拉取。
 
 ---
 
