@@ -152,6 +152,12 @@ pub(all) struct CrossBatchStrategyRow {
   total_cuts : Int32
   is_valid : Bool
   area_balance_error : Int64
+  planned_batch_count : Int32
+  executed_batch_count : Int32
+  aborted : Bool
+  failed_batch_id : String?
+  skipped_batch_ids : Array[String]
+  abort_reason : String?
   batches : Array[CrossBatchStepMetric]
 }
 

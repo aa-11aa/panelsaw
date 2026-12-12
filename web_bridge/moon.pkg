@@ -1,0 +1,12 @@
+import {
+  "aa-11aa/panelsaw",
+  "aa-11aa/panelsaw/protocol",
+  "aa-11aa/panelsaw/replay",
+  "aa-11aa/panelsaw/render",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm": { "export-memory-name": "memory" } },
+)

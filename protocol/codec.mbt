@@ -3210,6 +3210,12 @@ pub(all) struct CrossBatchStrategyRow {
   total_cuts : Int32
   is_valid : Bool
   area_balance_error : Int64
+  planned_batch_count : Int32
+  executed_batch_count : Int32
+  aborted : Bool
+  failed_batch_id : String?
+  skipped_batch_ids : Array[String]
+  abort_reason : String?
   batches : Array[CrossBatchStepMetric]
 }
 
@@ -3288,8 +3294,13 @@ pub fn compare_cross_batch_strategies(
     let mut tot_cuts = 0
     let mut ext_input_area = 0L
     let consumed_ext_seen : Map[String, Bool] = Map([])
+    let mut aborted = false
+    let mut failed_batch_id : String? = None
+    let skipped_batch_ids : Array[String] = []
+    let mut abort_reason : String? = None
 
-    for b in doc.batches {
+    for b_idx = 0; b_idx < doc.batches.length(); b_idx = b_idx + 1 {
+      let b = doc.batches[b_idx]
       let (plan, closing) = @panelsaw.plan_batch_with_additions(
         working,
         b.added_new_boards,
@@ -3355,7 +3366,25 @@ pub fn compare_cross_batch_strategies(
         plan,
         closing_inventory: closing,
       })
-      if !commit_res.is_valid {
+      if !commit_res.is_valid ||
+        plan.status == NoPlanFound ||
+        plan.status == InvalidInput {
+        aborted = true
+        failed_batch_id = Some(b.order.batch_id)
+        abort_reason = Some(
+          if plan.status == InvalidInput {
+            "Batch \{b.order.batch_id} has invalid input."
+          } else if plan.status == NoPlanFound {
+            "Batch \{b.order.batch_id} found no feasible cutting plan for current stock; remaining batches skipped."
+          } else {
+            "Batch \{b.order.batch_id} failed independent validation commit; remaining batches skipped."
+          },
+        )
+        for rem_idx = b_idx + 1
+            rem_idx < doc.batches.length()
+            rem_idx = rem_idx + 1 {
+          skipped_batch_ids.push(doc.batches[rem_idx].order.batch_id)
+        }
         break
       }
     }
@@ -3389,6 +3418,12 @@ pub fn compare_cross_batch_strategies(
       total_cuts: tot_cuts,
       is_valid: seq_val.is_valid,
       area_balance_error: seq_val.area_balance_error,
+      planned_batch_count: doc.batches.length(),
+      executed_batch_count: step_metrics.length(),
+      aborted,
+      failed_batch_id,
+      skipped_batch_ids,
+      abort_reason,
       batches: step_metrics,
     })
     scores.push({
@@ -3442,7 +3477,10 @@ pub fn compare_cross_batch_strategies(
     let row = unsorted[order[r]]
     ranked.push({ ..row, rank: r + 1, })
   }
-  let best_id : String? = if ranked.length() > 0 && ranked[0].is_valid {
+  let best_id : String? = if ranked.length() > 0 &&
+    ranked[0].is_valid &&
+    !ranked[0].aborted &&
+    ranked[0].delivered_part_count > 0 {
     Some(ranked[0].strategy_id)
   } else {
     None
@@ -3512,6 +3550,27 @@ pub fn encode_cross_batch_strategy_comparison(
       ("total_cuts", encode_i32(r.total_cuts)),
       ("is_valid", JBool(r.is_valid)),
       ("area_balance_error", encode_i64_string(r.area_balance_error)),
+      ("planned_batch_count", encode_i32(r.planned_batch_count)),
+      ("executed_batch_count", encode_i32(r.executed_batch_count)),
+      ("aborted", JBool(r.aborted)),
+      (
+        "failed_batch_id",
+        match r.failed_batch_id {
+          Some(s) => JString(s)
+          None => JNull
+        },
+      ),
+      (
+        "skipped_batch_ids",
+        JArray(r.skipped_batch_ids.map(fn(s) { JString(s) })),
+      ),
+      (
+        "abort_reason",
+        match r.abort_reason {
+          Some(s) => JString(s)
+          None => JNull
+        },
+      ),
       ("batches", JArray(b_json)),
     ])
   })
