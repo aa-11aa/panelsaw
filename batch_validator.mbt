@@ -99,27 +99,20 @@ pub fn validate_batch_transition(
       ])
   }
 
-  // 2. Independently validate opening inventory and build working stock map.
+  // 2. Independently validate opening inventory integrity (duplicates, parent-child double counting,
+  //    source uniqueness, dimensions/material/thickness/grain consistency, and lineage cycles).
+  let opening_integrity = validate_inventory_integrity(
+    opening_inventory,
+    batch_id=bid,
+  )
+  if opening_integrity.length() > 0 {
+    return fail_batch_validation(opening_integrity)
+  }
+
   let working_map : Map[String, StockItem] = Map([])
   let mut opening_avail_area = 0L
 
   for item in opening_inventory.items {
-    let item_errs = validate_stock_item(item, batch_id=bid)
-    if item_errs.length() > 0 {
-      return fail_batch_validation(item_errs)
-    }
-    if working_map.contains(item.id) {
-      return fail_batch_validation([
-        make_batch_issue(
-          DuplicateStockId,
-          "unique stock id in opening inventory",
-          item.id,
-          "Opening inventory contains duplicate stock ID.",
-          batch_id=bid,
-          stock_id=Some(item.id),
-        ),
-      ])
-    }
     working_map[item.id] = item
     if item.status == Available {
       match checked_add_i64(opening_avail_area, stock_area(item)) {
@@ -137,11 +130,6 @@ pub fn validate_batch_transition(
           ])
       }
     }
-  }
-
-  let opening_cycles = check_map_lineage_cycles(working_map, bid)
-  if opening_cycles.length() > 0 {
-    return fail_batch_validation(opening_cycles)
   }
 
   // 3. Validate and admit added_new_boards into independent working inventory.
@@ -193,6 +181,22 @@ pub fn validate_batch_transition(
     }
     working_map[nb.id] = nb
     expected_events.push(AddedNewBoard(nb.id, a))
+  }
+
+  // Re-verify full inventory integrity after admitting added_new_boards
+  // (catches adding a parent board that conflicts with an existing historical remnant).
+  if added_new_boards.length() > 0 {
+    let post_add_items : Array[StockItem] = opening_inventory.items.copy()
+    for nb in added_new_boards {
+      post_add_items.push(nb)
+    }
+    let post_add_errs = validate_inventory_integrity(
+      { items: post_add_items, },
+      batch_id=bid,
+    )
+    if post_add_errs.length() > 0 {
+      return fail_batch_validation(post_add_errs)
+    }
   }
 
   // 4. Build external order parts lookup map.
@@ -1022,6 +1026,9 @@ pub fn validate_batch_transition(
   }
   for cyc in check_map_lineage_cycles(closing_map, bid) {
     issues.push(cyc)
+  }
+  for cerr in validate_inventory_integrity(closing_inventory, batch_id=bid) {
+    issues.push(cerr)
   }
 
   // 9. Independently compute closing available area and enforce exact 0 mm^2 area conservation.

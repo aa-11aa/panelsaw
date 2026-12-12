@@ -392,7 +392,223 @@ pub fn Inventory::available_area(self : Inventory) -> Int64? {
 }
 
 ///|
-/// Add a new raw board to inventory, enforcing uniqueness, valid dimensions, and Available status.
+/// Independently validate global integrity of an Inventory snapshot.
+///
+/// Checks enforced:
+/// 1. Every stock item passes basic field and lineage invariants (`validate_stock_item`).
+/// 2. Stock IDs are globally unique (`DuplicateStockId`).
+/// 3. `(parent_stock_id, source_batch_id, source_node_id)` is unique across all remnants
+///    (`DuplicateRemnantSource`) so two distinct remnant IDs cannot double-claim one leaf.
+/// 4. Whenever a remnant's `parent_stock_id` exists in the snapshot:
+///    - Parent must be `Consumed` (`ParentStillAvailable` / `ParentScrapped`).
+///    - Remnant dimensions and area must not exceed parent (`RemnantExceedsParent`).
+///    - Material, thickness, grain, and `origin_board_id` must match parent.
+/// 5. Lineage graph is acyclic (`LineageCycleDetected`).
+///
+/// External historical remnant trust boundary:
+/// - A `ReusableRemnant` whose `parent_stock_id` is absent from the snapshot is permitted
+///   as an external historical remnant from a prior closed archive, provided its own fields
+///   are valid and its `(parent_stock_id, source_batch_id, source_node_id)` source key is
+///   unique within the snapshot. If that parent is present or later admitted into the
+///   snapshot, all parent-child consistency rules above are strictly enforced.
+pub fn validate_inventory_integrity(
+  inventory : Inventory,
+  batch_id~ : String? = None,
+) -> Array[BatchValidationIssue] {
+  let issues : Array[BatchValidationIssue] = []
+  let by_id : Map[String, StockItem] = Map([])
+
+  for item in inventory.items {
+    for err in validate_stock_item(item, batch_id~) {
+      issues.push(err)
+    }
+    if by_id.contains(item.id) {
+      issues.push(
+        make_batch_issue(
+          DuplicateStockId,
+          "unique stock id in inventory",
+          item.id,
+          "Inventory contains duplicate stock ID.",
+          batch_id~,
+          stock_id=Some(item.id),
+        ),
+      )
+    } else {
+      by_id[item.id] = item
+    }
+  }
+
+  // Verify lineage acyclicity across all items in the snapshot first (structural invariant).
+  for id, _ in by_id {
+    let visited : Map[String, Bool] = Map([])
+    let mut cur : String? = Some(id)
+    while true {
+      match cur {
+        None => break
+        Some(cid) => {
+          if visited.contains(cid) {
+            issues.push(
+              make_batch_issue(
+                LineageCycleDetected,
+                "acyclic lineage chain",
+                "cycle at \{cid}",
+                "Cycle detected in inventory parent_stock_id lineage chain.",
+                batch_id~,
+                stock_id=Some(cid),
+              ),
+            )
+            break
+          }
+          visited[cid] = true
+          match by_id.get(cid) {
+            Some(it) => cur = it.parent_stock_id
+            None => break
+          }
+        }
+      }
+    }
+  }
+
+  // Unique (parent_stock_id, source_batch_id, source_node_id) source keys for remnants,
+  // and strict parent-child consistency whenever parent exists in the snapshot.
+  let source_keys : Map[String, String] = Map([])
+  for item in inventory.items {
+    if item.kind == ReusableRemnant {
+      match (item.parent_stock_id, item.source_node_id) {
+        (Some(pid), Some(nid)) => {
+          let key = "\{pid}|\{item.source_batch_id}|\{nid}"
+          match source_keys.get(key) {
+            Some(first_id) =>
+              issues.push(
+                make_batch_issue(
+                  DuplicateRemnantSource,
+                  "unique (parent, batch, node) source per remnant",
+                  "remnant \{item.id} duplicates source (\{pid}, \{item.source_batch_id}, node \{nid}) already claimed by \{first_id}",
+                  "Two distinct remnants claim the exact same parent, batch, and cut tree leaf node.",
+                  batch_id~,
+                  stock_id=Some(item.id),
+                  board_id=Some(item.origin_board_id),
+                  node_id=Some(nid),
+                ),
+              )
+            None => source_keys[key] = item.id
+          }
+        }
+        _ => ()
+      }
+
+      match item.parent_stock_id {
+        Some(pid) =>
+          match by_id.get(pid) {
+            Some(parent) => {
+              match parent.status {
+                Available =>
+                  issues.push(
+                    make_batch_issue(
+                      ParentStillAvailable,
+                      "parent \{pid} status = Consumed",
+                      "parent \{pid} is still Available while child remnant \{item.id} exists",
+                      "Parent stock item is still Available; coexisting child remnant causes area double-counting.",
+                      batch_id~,
+                      stock_id=Some(item.id),
+                      board_id=Some(parent.origin_board_id),
+                    ),
+                  )
+                Scrapped =>
+                  issues.push(
+                    make_batch_issue(
+                      ParentScrapped,
+                      "parent \{pid} status = Consumed",
+                      "parent \{pid} is Scrapped",
+                      "Scrapped parent stock item cannot produce a reusable child remnant.",
+                      batch_id~,
+                      stock_id=Some(item.id),
+                      board_id=Some(parent.origin_board_id),
+                    ),
+                  )
+                Consumed => ()
+              }
+              if item.width > parent.width ||
+                item.height > parent.height ||
+                stock_area(item) > stock_area(parent) {
+                issues.push(
+                  make_batch_issue(
+                    RemnantExceedsParent,
+                    "dimensions <= parent \{parent.width}x\{parent.height}",
+                    "remnant \{item.width}x\{item.height}",
+                    "Child remnant dimensions or area exceed its known parent stock item.",
+                    batch_id~,
+                    stock_id=Some(item.id),
+                    board_id=Some(parent.origin_board_id),
+                  ),
+                )
+              }
+              if item.material != parent.material {
+                issues.push(
+                  make_batch_issue(
+                    MaterialMismatch,
+                    parent.material,
+                    item.material,
+                    "Child remnant material conflicts with known parent stock item.",
+                    batch_id~,
+                    stock_id=Some(item.id),
+                    board_id=Some(parent.origin_board_id),
+                  ),
+                )
+              }
+              if item.thickness != parent.thickness {
+                issues.push(
+                  make_batch_issue(
+                    ThicknessMismatch,
+                    "\{parent.thickness}",
+                    "\{item.thickness}",
+                    "Child remnant thickness conflicts with known parent stock item.",
+                    batch_id~,
+                    stock_id=Some(item.id),
+                    board_id=Some(parent.origin_board_id),
+                  ),
+                )
+              }
+              if item.grain != parent.grain {
+                issues.push(
+                  make_batch_issue(
+                    IllegalGrainRotation,
+                    format_grain(parent.grain),
+                    format_grain(item.grain),
+                    "Child remnant grain direction conflicts with known parent stock item.",
+                    batch_id~,
+                    stock_id=Some(item.id),
+                    board_id=Some(parent.origin_board_id),
+                  ),
+                )
+              }
+              if item.origin_board_id != parent.origin_board_id {
+                issues.push(
+                  make_batch_issue(
+                    LineageOriginMismatch,
+                    parent.origin_board_id,
+                    item.origin_board_id,
+                    "Child remnant origin_board_id conflicts with known parent stock item.",
+                    batch_id~,
+                    stock_id=Some(item.id),
+                    board_id=Some(parent.origin_board_id),
+                  ),
+                )
+              }
+            }
+            None => ()
+          }
+        None => ()
+      }
+    }
+  }
+
+  issues
+}
+
+///|
+/// Add a new raw board to inventory, enforcing uniqueness, valid dimensions, Available status,
+/// and global inventory integrity (including preventing conflicts with pre-existing historical remnants).
 pub fn Inventory::add_new_board(
   self : Inventory,
   item : StockItem,
@@ -419,10 +635,6 @@ pub fn Inventory::add_new_board(
       ),
     )
   }
-  let errs = validate_stock_item(item)
-  if errs.length() > 0 {
-    return Err(errs[0])
-  }
   if self.get(item.id) != None {
     return Err(
       make_batch_issue(
@@ -435,11 +647,17 @@ pub fn Inventory::add_new_board(
     )
   }
   self.items.push(item)
+  let integrity_errs = validate_inventory_integrity(self)
+  if integrity_errs.length() > 0 {
+    ignore(self.items.pop())
+    return Err(integrity_errs[0])
+  }
   Ok(())
 }
 
 ///|
-/// Add a reusable remnant to inventory, rejecting duplicates, scrapped status, and lineage cycles.
+/// Add a reusable remnant to inventory, rejecting duplicates, scrapped status, parent double-counting,
+/// oversized/conflicting parent metadata, duplicate source claims, and lineage cycles.
 pub fn Inventory::add_remnant(
   self : Inventory,
   item : StockItem,
@@ -477,10 +695,6 @@ pub fn Inventory::add_remnant(
       ),
     )
   }
-  let errs = validate_stock_item(item)
-  if errs.length() > 0 {
-    return Err(errs[0])
-  }
   if self.get(item.id) != None {
     return Err(
       make_batch_issue(
@@ -492,58 +706,13 @@ pub fn Inventory::add_remnant(
       ),
     )
   }
-  // Check parent consistency if parent is present in this inventory.
-  match item.parent_stock_id {
-    Some(pid) =>
-      match self.get(pid) {
-        Some(parent) => {
-          if parent.origin_board_id != item.origin_board_id {
-            return Err(
-              make_batch_issue(
-                LineageOriginMismatch,
-                parent.origin_board_id,
-                item.origin_board_id,
-                "Remnant origin_board_id does not match parent's origin_board_id.",
-                stock_id=Some(item.id),
-              ),
-            )
-          }
-          if parent.material != item.material {
-            return Err(
-              make_batch_issue(
-                MaterialMismatch,
-                parent.material,
-                item.material,
-                "Remnant material does not match parent material.",
-                stock_id=Some(item.id),
-              ),
-            )
-          }
-          if parent.thickness != item.thickness {
-            return Err(
-              make_batch_issue(
-                ThicknessMismatch,
-                "\{parent.thickness}",
-                "\{item.thickness}",
-                "Remnant thickness does not match parent thickness.",
-                stock_id=Some(item.id),
-              ),
-            )
-          }
-        }
-        None => ()
-      }
-    None => ()
-  }
   self.items.push(item)
-  // Verify no cycle introduced.
-  match self.trace_lineage(item.id) {
-    Ok(_) => Ok(())
-    Err(issue) => {
-      ignore(self.items.pop())
-      Err(issue)
-    }
+  let integrity_errs = validate_inventory_integrity(self)
+  if integrity_errs.length() > 0 {
+    ignore(self.items.pop())
+    return Err(integrity_errs[0])
   }
+  Ok(())
 }
 
 ///|

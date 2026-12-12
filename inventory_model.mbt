@@ -279,6 +279,10 @@ pub(all) enum BatchValidationCode {
   LineageCycleDetected
   LineageParentMismatch
   LineageOriginMismatch
+  ParentStillAvailable
+  ParentScrapped
+  RemnantExceedsParent
+  DuplicateRemnantSource
   FabricatedInventory
   SubPlanValidationFailed
   DuplicateBatchPartDelivery

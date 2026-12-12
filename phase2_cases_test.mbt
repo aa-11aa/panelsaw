@@ -851,3 +851,166 @@ test "phase2 counterexamples: lineage tampering, cycle, fabricated inventory, wr
     ).is_valid,
   )
 }
+
+///|
+test "phase2.1 inventory integrity: all 8 double-counting and source-conflict counterexamples rejected" {
+  let base_board = @panelsaw.StockItem::new_board("P1", 1000, 500, "OAK", 18)
+
+  // 1. Available parent + Available child remnant coexisting -> ParentStillAvailable
+  let inv1 = @panelsaw.Inventory::new()
+  assert_true(inv1.add_new_board(base_board) is Ok(_))
+  let r1 = @panelsaw.StockItem::new_remnant("R1", base_board, "B0", 2, 397, 500)
+  match inv1.add_remnant(r1) {
+    Err(iss) => assert_eq(iss.code, ParentStillAvailable)
+    Ok(_) => assert_true(false)
+  }
+  assert_eq(inv1.items.length(), 1)
+
+  // 2. Scrapped parent producing an Available child remnant -> ParentScrapped
+  let p_scrapped : @panelsaw.StockItem = {
+    ..base_board,
+    id: "P2",
+    origin_board_id: "P2",
+    status: Scrapped,
+  }
+  let inv2 : @panelsaw.Inventory = { items: [p_scrapped], }
+  let r2 = @panelsaw.StockItem::new_remnant("R2", p_scrapped, "B0", 2, 300, 500)
+  match inv2.add_remnant(r2) {
+    Err(iss) => assert_eq(iss.code, ParentScrapped)
+    Ok(_) => assert_true(false)
+  }
+
+  // 3. Child remnant dimensions exceeding known parent -> RemnantExceedsParent
+  let p_consumed : @panelsaw.StockItem = {
+    ..base_board,
+    id: "P3",
+    origin_board_id: "P3",
+    status: Consumed,
+  }
+  let inv3 : @panelsaw.Inventory = { items: [p_consumed], }
+  let r3 = @panelsaw.StockItem::new_remnant(
+    "R3", p_consumed, "B0", 2, 1200, 500,
+  )
+  match inv3.add_remnant(r3) {
+    Err(iss) => assert_eq(iss.code, RemnantExceedsParent)
+    Ok(_) => assert_true(false)
+  }
+
+  // 4. Child material, thickness, and grain conflicts with known parent
+  let p_grain : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_board(
+      "P4",
+      1000,
+      500,
+      "OAK",
+      18,
+      grain=HorizontalGrain,
+    ),
+    status: Consumed,
+  }
+  let inv4 : @panelsaw.Inventory = { items: [p_grain], }
+  let r4_mat : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_remnant("R4M", p_grain, "B0", 2, 300, 500),
+    material: "MDF",
+  }
+  match inv4.add_remnant(r4_mat) {
+    Err(iss) => assert_eq(iss.code, MaterialMismatch)
+    Ok(_) => assert_true(false)
+  }
+  let r4_thick : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_remnant("R4T", p_grain, "B0", 2, 300, 500),
+    thickness: 25,
+  }
+  match inv4.add_remnant(r4_thick) {
+    Err(iss) => assert_eq(iss.code, ThicknessMismatch)
+    Ok(_) => assert_true(false)
+  }
+  let r4_grain : @panelsaw.StockItem = {
+    ..@panelsaw.StockItem::new_remnant("R4G", p_grain, "B0", 2, 300, 500),
+    grain: VerticalGrain,
+  }
+  match inv4.add_remnant(r4_grain) {
+    Err(iss) => assert_eq(iss.code, IllegalGrainRotation)
+    Ok(_) => assert_true(false)
+  }
+
+  // 5. Two different remnant IDs claiming same (parent, batch, node) -> DuplicateRemnantSource
+  let inv5 : @panelsaw.Inventory = { items: [p_consumed], }
+  let r5a = @panelsaw.StockItem::new_remnant(
+    "R5A", p_consumed, "B0", 2, 300, 500,
+  )
+  let r5b = @panelsaw.StockItem::new_remnant(
+    "R5B", p_consumed, "B0", 2, 300, 500,
+  )
+  assert_true(inv5.add_remnant(r5a) is Ok(_))
+  match inv5.add_remnant(r5b) {
+    Err(iss) => assert_eq(iss.code, DuplicateRemnantSource)
+    Ok(_) => assert_true(false)
+  }
+
+  // 6 & 8. Direct Inventory struct construction bypassing add_remnant -> caught by validate_inventory_integrity and validate_batch_transition
+  let bypassed_inv : @panelsaw.Inventory = { items: [base_board, r1], }
+  let direct_errs = @panelsaw.validate_inventory_integrity(bypassed_inv)
+  assert_true(direct_errs.length() > 0)
+  assert_eq(direct_errs[0].code, ParentStillAvailable)
+
+  let probe_order : @panelsaw.BatchOrder = {
+    batch_id: "ORD-BYPASS",
+    parts: [
+      {
+        part: { id: "X1", width: 200, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (bp, bc) = @panelsaw.plan_batch(
+    bypassed_inv,
+    probe_order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let val_bypass = @panelsaw.validate_batch_transition(
+    bypassed_inv,
+    [],
+    probe_order,
+    bp,
+    bc,
+  )
+  assert_false(val_bypass.is_valid)
+  assert_eq(val_bypass.issues[0].code, ParentStillAvailable)
+
+  // 7. Historical remnant admitted first, then adding its parent later as Available -> ParentStillAvailable (rolled back)
+  let inv7 = @panelsaw.Inventory::new()
+  let hist_rem : @panelsaw.StockItem = {
+    id: "R7",
+    kind: ReusableRemnant,
+    origin_board_id: "P7",
+    source_batch_id: "B0",
+    source_node_id: Some(2),
+    parent_stock_id: Some("P7"),
+    width: 400,
+    height: 500,
+    material: "OAK",
+    thickness: 18,
+    grain: NoGrain,
+    status: Available,
+    is_trimmed: true,
+  }
+  // External historical remnant (parent absent from snapshot) is permitted cleanly
+  assert_true(inv7.add_remnant(hist_rem) is Ok(_))
+  assert_eq(@panelsaw.validate_inventory_integrity(inv7).length(), 0)
+  // Later adding P7 as Available triggers ParentStillAvailable and rolls back
+  match
+    inv7.add_new_board(
+      @panelsaw.StockItem::new_board("P7", 1000, 500, "OAK", 18),
+    ) {
+    Err(iss) => assert_eq(iss.code, ParentStillAvailable)
+    Ok(_) => assert_true(false)
+  }
+  assert_eq(inv7.items.length(), 1)
+}
