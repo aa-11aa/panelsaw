@@ -30,6 +30,8 @@ pub fn classify_remnant(Rect, GrainDirection, RecoveryRules) -> Bool
 
 pub fn compare_strategies(Inventory, BatchOrder, strategy_pairs? : Array[(StockSelectionStrategy, PlanStrategy)]) -> StrategyComparisonResult
 
+pub fn compare_strategies_with_additions(Inventory, Array[StockItem], BatchOrder, strategy_pairs? : Array[(StockSelectionStrategy, PlanStrategy)]) -> StrategyComparisonResult
+
 pub fn compare_strategy_entries(StrategyComparisonEntry, StrategyComparisonEntry) -> Int32
 
 pub fn compute_trim_loss(Board, Rect) -> Int64
@@ -75,6 +77,8 @@ pub fn part_area(Part) -> Int64
 pub fn plan_and_validate(Board, CutRules, Array[Part], PlanStrategy) -> (CutPlan, ValidationResult)
 
 pub fn plan_batch(Inventory, BatchOrder, StockSelectionStrategy, PlanStrategy) -> (MultiBoardPlan, Inventory)
+
+pub fn plan_batch_with_additions(Inventory, Array[StockItem], BatchOrder, StockSelectionStrategy, PlanStrategy) -> (MultiBoardPlan, Inventory)
 
 pub fn plan_cuts(Board, CutRules, Array[Part], PlanStrategy) -> CutPlan
 

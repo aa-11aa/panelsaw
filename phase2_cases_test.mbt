@@ -968,18 +968,33 @@ test "phase2.1 inventory integrity: all 8 double-counting and source-conflict co
     remnant_trim: NoRetrim,
     recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
   }
-  let (bp, bc) = @panelsaw.plan_batch(
+  let (bp, _) = @panelsaw.plan_batch(
     bypassed_inv,
     probe_order,
     RemnantFirst,
     VerticalFirst,
   )
+  // Planner itself rejects corrupted opening inventory immediately
+  assert_eq(bp.status, InvalidInput)
+  assert_eq(bp.input_issues[0].code, ParentStillAvailable)
+
+  // Even with a Complete plan crafted from a clean inventory, independent validator rejects bypassed_inv
+  let clean_inv : @panelsaw.Inventory = {
+    items: [{ ..base_board, status: Consumed, }, r1],
+  }
+  let (complete_plan, complete_close) = @panelsaw.plan_batch(
+    clean_inv,
+    probe_order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(complete_plan.status, Complete)
   let val_bypass = @panelsaw.validate_batch_transition(
     bypassed_inv,
     [],
     probe_order,
-    bp,
-    bc,
+    complete_plan,
+    complete_close,
   )
   assert_false(val_bypass.is_valid)
   assert_eq(val_bypass.issues[0].code, ParentStillAvailable)
@@ -1097,4 +1112,177 @@ test "phase2.1 overflow protection: MAX_SAFE_AREA boundaries, negatives, multi-t
   let commit_res = inv.commit_batch([], bad_order, bad_plan, bad_close)
   assert_false(commit_res.is_valid)
   assert_eq(inv, inv_before)
+}
+
+///|
+test "phase2.1 benchmark: plan_batch_with_additions (empty opening + 1000x500 added -> 2-batch reuse)" {
+  // Benchmark:
+  // Opening inventory: empty (0 mm^2)
+  // Batch 1 added_new_boards: 1000x500 mm (500000 mm^2)
+  // Order 1: 600x500 mm, kerf 3, no trim, recovery 100x100
+  // Expected: opening=0, added=500000, parts=300000, kerf=1500, closing=198500, err=0
+  // Batch 2 (no additions): 300x500 mm reusing 397x500 remnant -> added=0, parts=150000, kerf=1500, scrap=47000, closing=0
+  let inv = @panelsaw.Inventory::new()
+  let init_empty = inv.clone()
+  let added1 : Array[@panelsaw.StockItem] = [
+    @panelsaw.StockItem::new_board("B-ADD-1", 1000, 500, "OAK", 18),
+  ]
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let recovery = @panelsaw.RecoveryRules::strict(100, 100, 0L)
+
+  let ord1 : @panelsaw.BatchOrder = {
+    batch_id: "ADD-B1",
+    parts: [
+      {
+        part: { id: "A1", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+
+  let (p1, c1) = @panelsaw.plan_batch_with_additions(
+    inv,
+    added1,
+    ord1,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  // Trial planning must NOT mutate original inventory
+  assert_eq(inv.items.length(), 0)
+  assert_eq(p1.status, Complete)
+  assert_eq(p1.stats.opening_available_area, 0L)
+  assert_eq(p1.stats.added_new_board_area, 500000L)
+  assert_eq(p1.stats.delivered_parts_area, 300000L)
+  assert_eq(p1.stats.kerf_loss, 1500L)
+  assert_eq(p1.stats.scrap_area, 0L)
+  assert_eq(p1.stats.closing_available_area, 198500L)
+  assert_eq(p1.events[0], AddedNewBoard("B-ADD-1", 500000L))
+
+  // Directly validated and committed via independent validator & commit_batch
+  let v1 = @panelsaw.validate_batch_transition(inv, added1, ord1, p1, c1)
+  assert_true(v1.is_valid)
+  assert_eq(v1.area_balance_error, 0L)
+  let commit1 = inv.commit_batch(added1, ord1, p1, c1)
+  assert_true(commit1.is_valid)
+  assert_eq(inv.available_area(), Some(198500L))
+
+  // Batch 2: reuse recovered 397x500 remnant without adding new boards
+  let ord2 : @panelsaw.BatchOrder = {
+    batch_id: "ADD-B2",
+    parts: [
+      {
+        part: { id: "A2", width: 300, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules,
+    remnant_trim: NoRetrim,
+    recovery,
+  }
+  let (p2, c2) = @panelsaw.plan_batch_with_additions(
+    inv,
+    [],
+    ord2,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(p2.status, Complete)
+  assert_eq(p2.stats.opening_available_area, 198500L)
+  assert_eq(p2.stats.added_new_board_area, 0L)
+  assert_eq(p2.stats.consumed_new_board_count, 0)
+  assert_eq(p2.stats.delivered_parts_area, 150000L)
+  assert_eq(p2.stats.kerf_loss, 1500L)
+  assert_eq(p2.stats.scrap_area, 47000L)
+  assert_eq(p2.stats.closing_available_area, 0L)
+  assert_true(inv.commit_batch([], ord2, p2, c2).is_valid)
+
+  // End-to-end 2-batch sequence conservation: 0 + 500000 = 450000 + 3000 + 47000 + 0
+  let seq = @panelsaw.validate_multi_batch_sequence(init_empty, [
+    { added_new_boards: added1, order: ord1, plan: p1, closing_inventory: c1, },
+    { added_new_boards: [], order: ord2, plan: p2, closing_inventory: c2, },
+  ])
+  assert_true(seq.is_valid)
+  assert_eq(seq.area_balance_error, 0L)
+  match seq.recomputed_stats {
+    Some(st) => {
+      assert_eq(st.opening_available_area, 0L)
+      assert_eq(st.added_new_board_area, 500000L)
+      assert_eq(st.delivered_parts_area, 450000L)
+      assert_eq(st.kerf_loss, 3000L)
+      assert_eq(st.scrap_area, 47000L)
+      assert_eq(st.closing_available_area, 0L)
+    }
+    None => assert_true(false)
+  }
+
+  // compare_strategies_with_additions uses the exact same additions across all strategies
+  let cmp = @panelsaw.compare_strategies_with_additions(
+    init_empty,
+    added1,
+    ord1,
+    strategy_pairs=[
+      (NewStockFirst, VerticalFirst),
+      (RemnantFirst, VerticalFirst),
+      (BestFit, VerticalFirst),
+    ],
+  )
+  assert_eq(init_empty.items.length(), 0)
+  assert_eq(cmp.entries.length(), 3)
+  for e in cmp.entries {
+    assert_eq(e.plan.status, Complete)
+    assert_eq(e.plan.stats.added_new_board_area, 500000L)
+    assert_true(e.validation.is_valid)
+    assert_eq(e.validation.area_balance_error, 0L)
+  }
+
+  // Reject invalid added boards: duplicate ID, wrong status, wrong kind, invalid dimensions
+  let dup_added = [
+    @panelsaw.StockItem::new_board("DUP", 1000, 500, "OAK", 18),
+    @panelsaw.StockItem::new_board("DUP", 1000, 500, "OAK", 18),
+  ]
+  let (p_dup, _) = @panelsaw.plan_batch_with_additions(
+    init_empty,
+    dup_added,
+    ord1,
+    NewStockFirst,
+    VerticalFirst,
+  )
+  assert_eq(p_dup.status, InvalidInput)
+  assert_eq(p_dup.input_issues[0].code, DuplicateStockId)
+
+  let consumed_added : Array[@panelsaw.StockItem] = [
+    {
+      ..@panelsaw.StockItem::new_board("BAD-ST", 1000, 500, "OAK", 18),
+      status: Consumed,
+    },
+  ]
+  let (p_st, _) = @panelsaw.plan_batch_with_additions(
+    init_empty,
+    consumed_added,
+    ord1,
+    NewStockFirst,
+    VerticalFirst,
+  )
+  assert_eq(p_st.status, InvalidInput)
+  assert_eq(p_st.input_issues[0].code, StockStateMismatch)
+
+  let bad_dim_added = [
+    @panelsaw.StockItem::new_board("BAD-DIM", 0, 500, "OAK", 18),
+  ]
+  let (p_dim, _) = @panelsaw.plan_batch_with_additions(
+    init_empty,
+    bad_dim_added,
+    ord1,
+    NewStockFirst,
+    VerticalFirst,
+  )
+  assert_eq(p_dim.status, InvalidInput)
+  assert_eq(p_dim.input_issues[0].code, InvalidStockItem)
 }

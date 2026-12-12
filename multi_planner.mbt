@@ -434,62 +434,126 @@ fn overflow_batch_plan(
 }
 
 ///|
-/// Plan a multi-board / multi-remnant batch without mutating the caller's inventory snapshot.
-/// Returns `(MultiBoardPlan, projected_closing_inventory)`.
+/// Plan a multi-board / multi-remnant batch with explicit newly added stock boards,
+/// without mutating the caller's opening inventory snapshot.
+///
+/// Clearly separates opening inventory from `added_new_boards`, emits real `AddedNewBoard`
+/// events, tracks `added_new_board_area` with checked Int64 arithmetic, validates both
+/// opening inventory and additions, and returns `(MultiBoardPlan, projected_closing_inventory)`
+/// ready to pass directly into `validate_batch_transition` or `Inventory::commit_batch`.
 ///
 /// Note: This is a deterministic heuristic planner and does not claim global optimality.
-pub fn plan_batch(
-  inventory : Inventory,
+pub fn plan_batch_with_additions(
+  opening_inventory : Inventory,
+  added_new_boards : Array[StockItem],
   order : BatchOrder,
   stock_strategy : StockSelectionStrategy,
   cut_strategy : PlanStrategy,
 ) -> (MultiBoardPlan, Inventory) {
-  let working = inventory.clone()
+  let bid = Some(order.batch_id)
   let input_issues = validate_batch_order(order)
   if input_issues.length() > 0 {
-    let plan : MultiBoardPlan = {
-      batch_id: order.batch_id,
-      stock_strategy,
-      cut_strategy,
-      status: InvalidInput,
-      assignments: [],
-      unplaced_part_ids: order.parts.map(fn(op) { op.part.id }),
-      events: [],
-      stats: empty_batch_stats(),
-      input_issues,
-    }
-    return (plan, working)
+    return (
+      make_invalid_batch_plan(order, stock_strategy, cut_strategy, input_issues),
+      opening_inventory.clone(),
+    )
   }
 
-  let opening_area = match working.available_area() {
+  let opening_integrity = validate_inventory_integrity(
+    opening_inventory,
+    batch_id=bid,
+  )
+  if opening_integrity.length() > 0 {
+    return (
+      make_invalid_batch_plan(
+        order, stock_strategy, cut_strategy, opening_integrity,
+      ),
+      opening_inventory.clone(),
+    )
+  }
+
+  let opening_area = match opening_inventory.available_area() {
     Some(a) => a
-    None => {
-      let plan : MultiBoardPlan = {
-        batch_id: order.batch_id,
-        stock_strategy,
-        cut_strategy,
-        status: InvalidInput,
-        assignments: [],
-        unplaced_part_ids: order.parts.map(fn(op) { op.part.id }),
-        events: [],
-        stats: empty_batch_stats(),
-        input_issues: [
+    None =>
+      return (
+        overflow_batch_plan(
+          order, stock_strategy, cut_strategy, "opening_available_area",
+        ),
+        opening_inventory.clone(),
+      )
+  }
+
+  let working = opening_inventory.clone()
+  let events : Array[InventoryEvent] = []
+  let mut added_area = 0L
+
+  // Validate and admit added_new_boards into cloned working snapshot.
+  for nb in added_new_boards {
+    let nb_errs = validate_stock_item(nb, batch_id=bid)
+    if nb_errs.length() > 0 {
+      return (
+        make_invalid_batch_plan(order, stock_strategy, cut_strategy, nb_errs),
+        opening_inventory.clone(),
+      )
+    }
+    if nb.kind != NewBoard || nb.status != Available {
+      return (
+        make_invalid_batch_plan(order, stock_strategy, cut_strategy, [
           make_batch_issue(
-            ArithmeticOverflow,
-            "opening area <= \{MAX_SAFE_AREA}",
-            "overflow",
-            "Opening available inventory area overflowed safe Int64 bounds.",
-            batch_id=Some(order.batch_id),
+            StockStateMismatch,
+            "NewBoard with Available status",
+            "invalid added_new_board state",
+            "Added new board must have kind=NewBoard and status=Available.",
+            batch_id=bid,
+            stock_id=Some(nb.id),
           ),
-        ],
-      }
-      return (plan, working)
+        ]),
+        opening_inventory.clone(),
+      )
+    }
+    if working.get(nb.id) != None {
+      return (
+        make_invalid_batch_plan(order, stock_strategy, cut_strategy, [
+          make_batch_issue(
+            DuplicateStockId,
+            "unique added new board id",
+            nb.id,
+            "Added new board ID duplicates an existing or previously added stock ID.",
+            batch_id=bid,
+            stock_id=Some(nb.id),
+          ),
+        ]),
+        opening_inventory.clone(),
+      )
+    }
+    let a = stock_area(nb)
+    match checked_add_i64(added_area, a) {
+      Some(next) => added_area = next
+      None =>
+        return (
+          overflow_batch_plan(
+            order, stock_strategy, cut_strategy, "added_new_board_area",
+          ),
+          opening_inventory.clone(),
+        )
+    }
+    working.items.push(nb)
+    events.push(AddedNewBoard(nb.id, a))
+  }
+
+  // Re-verify global integrity after admitting added_new_boards (e.g., parent-remnant conflicts).
+  if added_new_boards.length() > 0 {
+    let post_errs = validate_inventory_integrity(working, batch_id=bid)
+    if post_errs.length() > 0 {
+      return (
+        make_invalid_batch_plan(order, stock_strategy, cut_strategy, post_errs),
+        opening_inventory.clone(),
+      )
     }
   }
 
   let mut remaining = order.parts.copy()
   let assignments : Array[BoardAssignment] = []
-  let events : Array[InventoryEvent] = []
 
   let mut consumed_new_area = 0L
   let mut consumed_rem_area = 0L
@@ -576,7 +640,7 @@ pub fn plan_batch(
                   overflow_batch_plan(
                     order, stock_strategy, cut_strategy, "consumed_new_board_area",
                   ),
-                  inventory.clone(),
+                  opening_inventory.clone(),
                 )
             }
             consumed_new_cnt = consumed_new_cnt + 1
@@ -589,7 +653,7 @@ pub fn plan_batch(
                   overflow_batch_plan(
                     order, stock_strategy, cut_strategy, "consumed_remnant_area",
                   ),
-                  inventory.clone(),
+                  opening_inventory.clone(),
                 )
             }
             consumed_rem_cnt = consumed_rem_cnt + 1
@@ -619,7 +683,7 @@ pub fn plan_batch(
                 overflow_batch_plan(
                   order, stock_strategy, cut_strategy, "recovered_remnant_area",
                 ),
-                inventory.clone(),
+                opening_inventory.clone(),
               )
           }
         }
@@ -635,7 +699,7 @@ pub fn plan_batch(
                 overflow_batch_plan(
                   order, stock_strategy, cut_strategy, "scrap_area",
                 ),
-                inventory.clone(),
+                opening_inventory.clone(),
               )
           }
         }
@@ -651,7 +715,7 @@ pub fn plan_batch(
               overflow_batch_plan(
                 order, stock_strategy, cut_strategy, "delivered_parts_area",
               ),
-              inventory.clone(),
+              opening_inventory.clone(),
             )
         }
         match
@@ -662,7 +726,7 @@ pub fn plan_batch(
               overflow_batch_plan(
                 order, stock_strategy, cut_strategy, "kerf_loss",
               ),
-              inventory.clone(),
+              opening_inventory.clone(),
             )
         }
         match
@@ -673,7 +737,7 @@ pub fn plan_batch(
               overflow_batch_plan(
                 order, stock_strategy, cut_strategy, "trim_loss",
               ),
-              inventory.clone(),
+              opening_inventory.clone(),
             )
         }
         total_cuts = total_cuts + ev.assignment.cut_plan.stats.cut_count
@@ -704,7 +768,7 @@ pub fn plan_batch(
         overflow_batch_plan(
           order, stock_strategy, cut_strategy, "closing_available_area",
         ),
-        inventory.clone(),
+        opening_inventory.clone(),
       )
   }
   let status = if delivered_cnt == 0 {
@@ -717,7 +781,7 @@ pub fn plan_batch(
 
   let stats : BatchStats = {
     opening_available_area: opening_area,
-    added_new_board_area: 0L,
+    added_new_board_area: added_area,
     consumed_new_board_area: consumed_new_area,
     consumed_remnant_area: consumed_rem_area,
     consumed_new_board_count: consumed_new_cnt,
@@ -745,6 +809,18 @@ pub fn plan_batch(
     input_issues: [],
   }
   (plan, working)
+}
+
+///|
+/// Plan a multi-board / multi-remnant batch using only existing opening inventory (no newly added boards).
+/// Preserved for full backward compatibility with Phase 2 API.
+pub fn plan_batch(
+  inventory : Inventory,
+  order : BatchOrder,
+  stock_strategy : StockSelectionStrategy,
+  cut_strategy : PlanStrategy,
+) -> (MultiBoardPlan, Inventory) {
+  plan_batch_with_additions(inventory, [], order, stock_strategy, cut_strategy)
 }
 
 ///|
@@ -793,9 +869,10 @@ pub fn compare_strategy_entries(
 
 ///|
 /// Compare multiple (StockSelectionStrategy, PlanStrategy) combinations on identical
-/// immutable snapshots of `inventory`. Returns all evaluated entries and their deterministic ranking.
-pub fn compare_strategies(
-  inventory : Inventory,
+/// immutable snapshots of `opening_inventory` together with the same `added_new_boards`.
+pub fn compare_strategies_with_additions(
+  opening_inventory : Inventory,
+  added_new_boards : Array[StockItem],
   order : BatchOrder,
   strategy_pairs~ : Array[(StockSelectionStrategy, PlanStrategy)] = [
     (NewStockFirst, VerticalFirst),
@@ -809,9 +886,13 @@ pub fn compare_strategies(
   let entries : Array[StrategyComparisonEntry] = []
   for pair in strategy_pairs {
     let (s_strat, c_strat) = pair
-    let snap = inventory.clone()
-    let (plan, closing) = plan_batch(snap, order, s_strat, c_strat)
-    let validation = validate_batch_transition(snap, [], order, plan, closing)
+    let snap = opening_inventory.clone()
+    let (plan, closing) = plan_batch_with_additions(
+      snap, added_new_boards, order, s_strat, c_strat,
+    )
+    let validation = validate_batch_transition(
+      snap, added_new_boards, order, plan, closing,
+    )
     entries.push({
       strategy_id: strategy_pair_id(s_strat, c_strat),
       stock_strategy: s_strat,
@@ -843,4 +924,22 @@ pub fn compare_strategies(
   }
 
   { batch_id: order.batch_id, entries, ranked_indices: indices, best_index, }
+}
+
+///|
+/// Compare multiple (StockSelectionStrategy, PlanStrategy) combinations on identical
+/// immutable snapshots of `inventory` with no newly added boards.
+pub fn compare_strategies(
+  inventory : Inventory,
+  order : BatchOrder,
+  strategy_pairs~ : Array[(StockSelectionStrategy, PlanStrategy)] = [
+    (NewStockFirst, VerticalFirst),
+    (NewStockFirst, HorizontalFirst),
+    (RemnantFirst, VerticalFirst),
+    (RemnantFirst, HorizontalFirst),
+    (BestFit, VerticalFirst),
+    (BestFit, HorizontalFirst),
+  ],
+) -> StrategyComparisonResult {
+  compare_strategies_with_additions(inventory, [], order, strategy_pairs~)
 }
