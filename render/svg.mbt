@@ -198,16 +198,25 @@ fn render_board_section(
         let cx = px + pw / 2.0
         let cy = py + ph / 2.0
         let dim_label = "\{p.rect.width}x\{p.rect.height}"
-        if pw >= 92.0 && ph >= 40.0 {
+        // Adaptive label width so long IDs never overflow their panel rectangle
+        if pw >= 104.0 && ph >= 44.0 {
+          let raw_max = (pw / 7.2).to_int() - 2
+          let max_ch = if raw_max < 4 {
+            4
+          } else if raw_max > 22 {
+            22
+          } else {
+            raw_max
+          }
           buf.write_string(
-            "    <text x=\"\{fmt2(cx)}\" y=\"\{fmt2(cy - 3.0)}\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" fill=\"#0f172a\">\{escape_xml(truncate_label(tag, 16))}</text>\n",
+            "    <text x=\"\{fmt2(cx)}\" y=\"\{fmt2(cy - 4.0)}\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" fill=\"#0f172a\">\{escape_xml(truncate_label(tag, max_ch))}</text>\n",
           )
           buf.write_string(
             "    <text x=\"\{fmt2(cx)}\" y=\"\{fmt2(cy + 12.0)}\" text-anchor=\"middle\" font-size=\"10\" fill=\"#334155\">\{escape_xml(dim_label)} mm</text>\n",
           )
-        } else if pw >= 26.0 && ph >= 18.0 {
+        } else if pw >= 28.0 && ph >= 20.0 {
           buf.write_string(
-            "    <text x=\"\{fmt2(cx)}\" y=\"\{fmt2(cy + 4.0)}\" text-anchor=\"middle\" font-size=\"9\" font-weight=\"bold\" fill=\"#0f172a\">L\{idx + 1}</text>\n",
+            "    <text x=\"\{fmt2(cx)}\" y=\"\{fmt2(cy + 3.5)}\" text-anchor=\"middle\" font-size=\"9\" font-weight=\"bold\" fill=\"#0f172a\">L\{idx + 1}</text>\n",
           )
         }
         panel_rows.push("L\{idx + 1}: \{desc}")
@@ -215,7 +224,11 @@ fn render_board_section(
     None => ()
   }
 
-  // Render real kerf strips and high-contrast cut sequence badges
+  // Render real kerf strips and collision-avoided circular cut-step badges.
+  // Stage & direction tags (S1-V / S2-H / S3-V) are rendered in the dedicated
+  // Cut Sequence table below the board so they never overlap cut lines or narrow remnants.
+  let placed_badges : Array[(Double, Double)] = []
+  let cut_rows : Array[String] = []
   for st in rep.steps {
     let kx = origin_x + st.kerf_rect.x.to_double() * scale
     let ky = board_y + st.kerf_rect.y.to_double() * scale
@@ -230,7 +243,7 @@ fn render_board_section(
     }
 
     // Always draw crisp guide line if kerf is 0 or visually narrower than 1.5px
-    let (x1, y1, x2, y2, mx, my) = match st.direction {
+    let (x1, y1, x2, y2, base_mx, base_my) = match st.direction {
       Vertical => {
         let cx = kx + kw / 2.0
         (cx, ky, cx, ky + kh, cx, ky + kh / 2.0)
@@ -246,28 +259,88 @@ fn render_board_section(
       )
     }
 
-    // High-contrast circular cut-step badge with stage tag
+    // Collision-avoided badge placement along the cut line (clamped inside cut span)
+    let mut bx = base_mx
+    let mut by = base_my
+    let offsets : Array[Double] = [
+      0.0, -24.0, 24.0, -48.0, 48.0, -72.0, 72.0, -96.0, 96.0,
+    ]
+    for off in offsets {
+      let (cand_x, cand_y) = match st.direction {
+        Vertical => {
+          let lo = ky + 12.0
+          let hi = ky + kh - 12.0
+          let raw_y = base_my + off
+          let cy = if hi <= lo {
+            base_my
+          } else if raw_y < lo {
+            lo
+          } else if raw_y > hi {
+            hi
+          } else {
+            raw_y
+          }
+          (base_mx, cy)
+        }
+        Horizontal => {
+          let lo = kx + 12.0
+          let hi = kx + kw - 12.0
+          let raw_x = base_mx + off
+          let cx = if hi <= lo {
+            base_mx
+          } else if raw_x < lo {
+            lo
+          } else if raw_x > hi {
+            hi
+          } else {
+            raw_x
+          }
+          (cx, base_my)
+        }
+      }
+      let mut collides = false
+      for pb in placed_badges {
+        let dx = cand_x - pb.0
+        let dy = cand_y - pb.1
+        if dx * dx + dy * dy < 576.0 {
+          collides = true
+          break
+        }
+      }
+      if !collides {
+        bx = cand_x
+        by = cand_y
+        break
+      }
+    }
+    placed_badges.push((bx, by))
+
     let dir_ch = match st.direction {
       Vertical => "V"
       Horizontal => "H"
     }
+    let stage_fill = match st.stage {
+      1 => "#ea580c"
+      2 => "#0284c7"
+      _ => "#7c3aed"
+    }
     buf.write_string(
-      "    <circle cx=\"\{fmt2(mx)}\" cy=\"\{fmt2(my)}\" r=\"10\" fill=\"#ea580c\" stroke=\"#ffffff\" stroke-width=\"1.5\"/>\n",
+      "    <circle cx=\"\{fmt2(bx)}\" cy=\"\{fmt2(by)}\" r=\"9\" fill=\"\{stage_fill}\" stroke=\"#ffffff\" stroke-width=\"1.5\"/>\n",
     )
     buf.write_string(
-      "    <text x=\"\{fmt2(mx)}\" y=\"\{fmt2(my + 3.5)}\" text-anchor=\"middle\" font-size=\"9\" font-weight=\"bold\" fill=\"#ffffff\">\{st.step}</text>\n",
+      "    <text x=\"\{fmt2(bx)}\" y=\"\{fmt2(by + 3.2)}\" text-anchor=\"middle\" font-size=\"9\" font-weight=\"bold\" fill=\"#ffffff\">\{st.step}</text>\n",
     )
-    buf.write_string(
-      "    <text x=\"\{fmt2(mx + 13.0)}\" y=\"\{fmt2(my + 3.5)}\" font-size=\"9\" font-weight=\"bold\" fill=\"#9a3412\">S\{st.stage}-\{dir_ch}</text>\n",
+    cut_rows.push(
+      "#\{st.step} S\{st.stage}-\{dir_ch} parent=N\{st.parent_id} pos=\{st.position}mm kerf=\{st.kerf}mm",
     )
   }
 
   // Board dimension annotations
-  let mut cursor_y = board_y + draw_h + 22.0
+  let mut cursor_y = board_y + draw_h + 24.0
   buf.write_string(
     "    <text x=\"\{fmt2(origin_x + draw_w / 2.0)}\" y=\"\{fmt2(cursor_y)}\" text-anchor=\"middle\" font-size=\"11\" fill=\"#334155\">Board: \{rep.board.width} mm x \{rep.board.height} mm | Trim(L/R/T/B): \{rep.rules.trim_left}/\{rep.rules.trim_right}/\{rep.rules.trim_top}/\{rep.rules.trim_bottom} mm | Cuts: \{rep.steps.length()}</text>\n",
   )
-  cursor_y = cursor_y + 18.0
+  cursor_y = cursor_y + 20.0
 
   // Area statistics or INVALID diagnostic conflict box
   if rep.is_valid {
@@ -276,7 +349,7 @@ fn render_board_section(
         buf.write_string(
           "    <text x=\"28\" y=\"\{fmt2(cursor_y)}\" font-size=\"11\" fill=\"#0f172a\">Stats (mm²): board=\{st.board_area} | trim=\{st.trim_loss} | parts=\{st.parts_area} | kerf=\{st.kerf_loss} | remnant=\{st.remnant_area} | stages=\{st.stages_used} | balance_err=\{rep.validation.area_balance_error}</text>\n",
         )
-        cursor_y = cursor_y + 18.0
+        cursor_y = cursor_y + 20.0
       }
       None => ()
     }
@@ -293,22 +366,48 @@ fn render_board_section(
     buf.write_string(
       "    <text x=\"34\" y=\"\{fmt2(cursor_y + 6.0)}\" font-size=\"11\" font-weight=\"bold\" fill=\"#991b1b\">\{escape_xml(truncate_label(conflict_msg, 120))}</text>\n",
     )
-    cursor_y = cursor_y + 28.0
+    cursor_y = cursor_y + 30.0
   }
 
-  // Compact panel detail table below board (prevents text crowding on small parts)
+  // Dedicated Cut Sequence table below board (zero overlap with cut lines or narrow remnants)
+  if cut_rows.length() > 0 {
+    buf.write_string(
+      "    <text x=\"28\" y=\"\{fmt2(cursor_y)}\" font-size=\"10\" font-weight=\"bold\" fill=\"#475569\">Cut Sequence (Stage colors: S1 orange, S2 blue, S3 violet):</text>\n",
+    )
+    cursor_y = cursor_y + 16.0
+    let max_cuts = if cut_rows.length() > 18 { 18 } else { cut_rows.length() }
+    for i = 0; i < max_cuts; i = i + 1 {
+      let col = i % 3
+      let row = i / 3
+      let tx = 28.0 + col.to_double() * 305.0
+      let ty = cursor_y + row.to_double() * 16.0
+      buf.write_string(
+        "    <text x=\"\{fmt2(tx)}\" y=\"\{fmt2(ty)}\" font-size=\"10\" fill=\"#9a3412\">\{escape_xml(truncate_label(cut_rows[i], 42))}</text>\n",
+      )
+    }
+    let cut_table_rows = (max_cuts + 2) / 3
+    cursor_y = cursor_y + cut_table_rows.to_double() * 16.0 + 10.0
+  }
+
+  // Compact panel detail table below cuts (prevents text crowding on small parts & narrow remnants)
+  if panel_rows.length() > 0 {
+    buf.write_string(
+      "    <text x=\"28\" y=\"\{fmt2(cursor_y)}\" font-size=\"10\" font-weight=\"bold\" fill=\"#475569\">Panels &amp; Remnants:</text>\n",
+    )
+    cursor_y = cursor_y + 16.0
+  }
   let max_rows = if panel_rows.length() > 16 { 16 } else { panel_rows.length() }
   for i = 0; i < max_rows; i = i + 1 {
     let col = i % 2
     let row = i / 2
-    let tx = if col == 0 { 28.0 } else { canvas_w / 2.0 + 8.0 }
-    let ty = cursor_y + row.to_double() * 15.0
+    let tx = if col == 0 { 28.0 } else { canvas_w / 2.0 + 12.0 }
+    let ty = cursor_y + row.to_double() * 16.0
     buf.write_string(
-      "    <text x=\"\{fmt2(tx)}\" y=\"\{fmt2(ty)}\" font-size=\"10\" fill=\"#334155\">\{escape_xml(truncate_label(panel_rows[i], 60))}</text>\n",
+      "    <text x=\"\{fmt2(tx)}\" y=\"\{fmt2(ty)}\" font-size=\"10\" fill=\"#334155\">\{escape_xml(truncate_label(panel_rows[i], 58))}</text>\n",
     )
   }
   let table_rows = (max_rows + 1) / 2
-  cursor_y = cursor_y + table_rows.to_double() * 15.0 + 16.0
+  cursor_y = cursor_y + table_rows.to_double() * 16.0 + 18.0
   buf.write_string("  </g>\n")
   cursor_y - y_offset
 }

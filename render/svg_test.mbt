@@ -76,3 +76,29 @@ test "render: multi-board SVG renders stock IDs, remnants, and scrap hatch patte
   assert_true(svg.contains("VALID / 校验通过"))
   assert_false(svg.contains("<script"))
 }
+
+///|
+test "render: cut sequence table, long part ID truncation, and narrow remnants stay cleanly separated" {
+  let board : @panelsaw.Board = { width: 1000, height: 600, }
+  let rules = @panelsaw.CutRules::simple(3, 3)
+  let parts : Array[@panelsaw.Part] = [
+    {
+      id: "SUPER_LONG_CABINET_SIDE_PANEL_IDENTIFIER_2026_A1",
+      width: 600,
+      height: 300,
+      allow_rotate: false,
+    },
+    { id: "P2", width: 400, height: 290, allow_rotate: false, },
+    { id: "P3", width: 390, height: 590, allow_rotate: false, },
+  ]
+  let plan = @panelsaw.plan_vertical_first(board, rules, parts)
+  let svg = @render.render_single_board_svg(board, rules, parts, plan)
+
+  assert_true(svg.contains("Cut Sequence"))
+  assert_true(svg.contains("Panels &amp; Remnants:"))
+  assert_true(svg.contains("#1 S1-V"))
+  assert_true(svg.contains("#6 S3-V"))
+  // Adaptive truncation inside rectangle + full ID in detail table
+  assert_true(svg.contains("SUPER_LONG_CABINET_"))
+  assert_true(svg.contains("4x600 mm"))
+}
