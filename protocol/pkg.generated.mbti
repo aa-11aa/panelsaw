@@ -1,0 +1,205 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "aa-11aa/panelsaw/protocol"
+
+import {
+  "aa-11aa/panelsaw",
+  "aa-11aa/panelsaw/replay",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const JS_MAX_SAFE_INT : Int64 = 9_007_199_254_740_991
+
+pub const MAX_JSON_ARRAY_LEN : Int32 = 20_000
+
+pub const MAX_JSON_CHARS : Int32 = 4_194_304
+
+pub const MAX_JSON_DEPTH : Int32 = 64
+
+pub const MAX_JSON_OBJECT_FIELDS : Int32 = 20_000
+
+pub const SCHEMA_VERSION : Int32 = 1
+
+pub fn build_comparison_metrics(@panelsaw.Inventory, @panelsaw.StrategyComparisonResult) -> Array[StrategyMetricsRow]
+
+pub fn decode_cross_batch_ledger(String) -> Result[(@panelsaw.Inventory, Array[@panelsaw.BatchRecord]), ProtocolError]
+
+pub fn decode_cross_batch_order(String) -> Result[CrossBatchOrderDoc, ProtocolError]
+
+pub fn decode_i32(JsonVal, String) -> Result[Int32, ProtocolError]
+
+pub fn decode_i64_exact(JsonVal, String) -> Result[Int64, ProtocolError]
+
+pub fn decode_multi_board_order(String) -> Result[MultiBoardOrderDoc, ProtocolError]
+
+pub fn decode_multi_board_plan(String) -> Result[(@panelsaw.MultiBoardPlan, @panelsaw.Inventory), ProtocolError]
+
+pub fn decode_single_board_order(String) -> Result[SingleBoardOrderDoc, ProtocolError]
+
+pub fn decode_single_board_plan(String) -> Result[@panelsaw.CutPlan, ProtocolError]
+
+pub fn encode_batch_validation_report(String, @panelsaw.BatchValidationResult) -> JsonVal
+
+pub fn encode_batch_validation_result(@panelsaw.BatchValidationResult) -> JsonVal
+
+pub fn encode_cross_batch_ledger(@panelsaw.Inventory, Array[@panelsaw.BatchRecord], @panelsaw.BatchValidationResult) -> JsonVal
+
+pub fn encode_cross_batch_order(CrossBatchOrderDoc) -> JsonVal
+
+pub fn encode_i32(Int32) -> JsonVal
+
+pub fn encode_i64_string(Int64) -> JsonVal
+
+pub fn encode_multi_board_order(MultiBoardOrderDoc) -> JsonVal
+
+pub fn encode_multi_board_plan(@panelsaw.MultiBoardPlan, @panelsaw.Inventory, validation? : @panelsaw.BatchValidationResult?) -> JsonVal
+
+pub fn encode_multi_board_replay(@replay.MultiBoardReplay) -> JsonVal
+
+pub fn encode_protocol_error(ProtocolError) -> JsonVal
+
+pub fn encode_single_board_order(SingleBoardOrderDoc) -> JsonVal
+
+pub fn encode_single_board_plan(@panelsaw.CutPlan, validation? : @panelsaw.ValidationResult?) -> JsonVal
+
+pub fn encode_single_board_replay(@replay.CutReplay) -> JsonVal
+
+pub fn encode_single_validation_report(@panelsaw.ValidationResult) -> JsonVal
+
+pub fn encode_strategy_comparison(@panelsaw.Inventory, @panelsaw.StrategyComparisonResult) -> JsonVal
+
+pub fn encode_validation_result(@panelsaw.ValidationResult) -> JsonVal
+
+pub fn inspect_document_kind(String) -> Result[String, ProtocolError]
+
+pub fn make_proto_err(ProtocolErrorCode, String, String, String, String) -> ProtocolError
+
+pub fn parse_decimal_i64(String, String) -> Result[Int64, ProtocolError]
+
+pub fn parse_json_strict(String) -> Result[JsonVal, ProtocolError]
+
+pub fn stringify_json(JsonVal, pretty? : Bool) -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct CrossBatchInputItem {
+  added_new_boards : Array[@panelsaw.StockItem]
+  order : @panelsaw.BatchOrder
+}
+pub fn CrossBatchInputItem::equal(Self, Self) -> Bool
+pub fn CrossBatchInputItem::not_equal(Self, Self) -> Bool
+pub fn CrossBatchInputItem::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CrossBatchOrderDoc {
+  initial_inventory : @panelsaw.Inventory
+  batches : Array[CrossBatchInputItem]
+}
+pub fn CrossBatchOrderDoc::equal(Self, Self) -> Bool
+pub fn CrossBatchOrderDoc::not_equal(Self, Self) -> Bool
+pub fn CrossBatchOrderDoc::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonVal {
+  JNull
+  JBool(Bool)
+  JNumber(String)
+  JString(String)
+  JArray(Array[JsonVal])
+  JObject(Array[(String, JsonVal)])
+}
+pub fn JsonVal::equal(Self, Self) -> Bool
+pub fn JsonVal::not_equal(Self, Self) -> Bool
+pub fn JsonVal::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MultiBoardOrderDoc {
+  opening_inventory : @panelsaw.Inventory
+  added_new_boards : Array[@panelsaw.StockItem]
+  order : @panelsaw.BatchOrder
+}
+pub fn MultiBoardOrderDoc::equal(Self, Self) -> Bool
+pub fn MultiBoardOrderDoc::not_equal(Self, Self) -> Bool
+pub fn MultiBoardOrderDoc::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ProtocolError {
+  code : ProtocolErrorCode
+  path : String
+  expected : String
+  actual : String
+  message : String
+}
+pub fn ProtocolError::equal(Self, Self) -> Bool
+pub fn ProtocolError::not_equal(Self, Self) -> Bool
+pub fn ProtocolError::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ProtocolErrorCode {
+  InputTooLarge
+  NestingTooDeep
+  ArrayTooLarge
+  ObjectTooLarge
+  InvalidJsonSyntax
+  DuplicateJsonKey
+  UnsupportedSchemaVersion
+  InvalidDocumentKind
+  MissingRequiredField
+  UnknownField
+  TypeMismatch
+  NonIntegerNumber
+  UnsafeJsonNumberPrecision
+  IntegerOverflow
+  InvalidEnumValue
+  ValidationError
+}
+pub fn ProtocolErrorCode::equal(Self, Self) -> Bool
+pub fn ProtocolErrorCode::not_equal(Self, Self) -> Bool
+pub fn ProtocolErrorCode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SingleBoardOrderDoc {
+  board : @panelsaw.Board
+  rules : @panelsaw.CutRules
+  parts : Array[@panelsaw.Part]
+}
+pub fn SingleBoardOrderDoc::equal(Self, Self) -> Bool
+pub fn SingleBoardOrderDoc::not_equal(Self, Self) -> Bool
+pub fn SingleBoardOrderDoc::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StrategyMetricsRow {
+  strategy_id : String
+  stock_strategy : @panelsaw.StockSelectionStrategy
+  cut_strategy : @panelsaw.PlanStrategy
+  rank : Int32
+  delivered_part_count : Int32
+  unplaced_part_count : Int32
+  consumed_new_board_count : Int32
+  consumed_new_board_area : Int64
+  delivered_parts_area : Int64
+  processed_material_area : Int64
+  external_input_material_area : Int64
+  single_batch_utilization_bps : Int64?
+  cross_batch_utilization_bps : Int64?
+  kerf_loss : Int64
+  trim_loss : Int64
+  scrap_area : Int64
+  total_cuts : Int32
+  consumed_remnant_count : Int32
+  consumed_remnant_area : Int64
+  opening_available_remnant_area : Int64
+  consumed_opening_remnant_area : Int64
+  remnant_reuse_rate_bps : Int64?
+  is_valid : Bool
+  area_balance_error : Int64
+}
+pub fn StrategyMetricsRow::equal(Self, Self) -> Bool
+pub fn StrategyMetricsRow::not_equal(Self, Self) -> Bool
+pub fn StrategyMetricsRow::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits
