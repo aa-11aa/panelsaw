@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.0` candidate)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.0`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **Mooncakes Status**: `aa-11aa/panelsaw` (`0.1.0`) is not yet published to the Mooncakes registry.
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.0`, MIT License)
 
 ## Overview
 
@@ -26,9 +26,18 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
   ```
 - **Node.js**: `22+` (verified & pinned in CI on `v24.21.0`).
 
-## Standalone Consumer Quickstart (Local Workspace / Unpacked Archive)
+## Standalone Consumer Quickstart
 
-> `aa-11aa/panelsaw` is a pre-release candidate and is not yet published to the Mooncakes registry. To test from a fresh empty directory using a local clone or unpacked candidate archive placed at `my_workspace/panelsaw/`:
+### Option A: Versioned Module Dependency (`0.1.0`)
+
+Add `"aa-11aa/panelsaw@0.1.0"` to your `moon.mod`:
+```
+import { "aa-11aa/panelsaw@0.1.0" }
+```
+
+### Option B: Local Workspace / Unpacked Archive
+
+Place PanelSaw at `my_workspace/panelsaw/` and create `my_workspace/moon.work` + `my_workspace/consumer/`:
 
 1. `my_workspace/moon.work`:
 ```
@@ -81,8 +90,6 @@ Expected output (identical on JS and Wasm):
 ```text
 valid=true err=0 cuts=1 parts_area=498500 kerf=1500
 ```
-
-*(Post-publish registry usage, pending publication verification: add `import { "aa-11aa/panelsaw@0.1.0" }` to `moon.mod` and run `moon update` without a local `moon.work`.)*
 
 ## Verified Benchmarks & Scope
 

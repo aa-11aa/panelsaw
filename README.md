@@ -7,7 +7,7 @@
 
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
-- **Mooncakes 包状态**：`aa-11aa/panelsaw` (`0.1.0`) 尚未发布至 Mooncakes 注册表（待后续阶段审核后发布）。
+- **MoonBit 模块**：`aa-11aa/panelsaw`（版本 `0.1.0`，许可证 `MIT`）
 
 ---
 
@@ -91,11 +91,24 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-> **发布状态提示**：`aa-11aa/panelsaw` 尚未发布至 Mooncakes 注册表。以下提供基于**本地源码/解包候选归档**的 MoonBit RC2 工作区完整步骤；正式发布后亦可通过注册表依赖使用（待注册表发布后验证）。
+### 方式 A：通过 MoonBit 模块依赖引入（`0.1.0`）
 
-### 步骤 1：在空目录创建独立工作区
+在你的 MoonBit 工程 `moon.mod` 中声明依赖：
 
-假设你已将 PanelSaw 源码或候选 ZIP 解包至 `my_workspace/panelsaw/`，在 `my_workspace/` 中创建 `moon.work` 与消费工程 `consumer/`：
+```
+import { "aa-11aa/panelsaw@0.1.0" }
+```
+
+在 `moon.pkg` 中导入并运行：
+
+```
+import { "aa-11aa/panelsaw" }
+pkgtype(kind: "executable")
+```
+
+### 方式 B：基于本地源码 / 本地解包归档的独立工作区
+
+如需离线复现，可将 PanelSaw 源码置于 `my_workspace/panelsaw/`，在 `my_workspace/` 中创建 `moon.work` 与消费工程 `consumer/`：
 
 **`my_workspace/moon.work`**
 ```
@@ -149,8 +162,6 @@ moon run --target wasm .
 ```text
 valid=true err=0 cuts=1 parts_area=498500 kerf=1500
 ```
-
-> *正式上架 Mooncakes 注册表后（待发布验证）*：外部独立工程无需 `moon.work`，只需在 `moon.mod` 中声明 `import { "aa-11aa/panelsaw@0.1.0" }` 并执行 `moon update` 即可拉取。
 
 ---
 
