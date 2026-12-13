@@ -92,17 +92,25 @@ jobs:
           set -euo pipefail
           moon package
           python3 - <<'PY'
-          import glob, hashlib, zipfile
+          import glob, hashlib, os, zipfile
           zips = glob.glob("_build/publish/aa-11aa-panelsaw-*.zip")
           assert len(zips) == 1, f"Expected 1 candidate zip, got {zips}"
           zp = zips[0]
           with open(zp, "rb") as f:
               sha = hashlib.sha256(f.read()).hexdigest().upper()
           with zipfile.ZipFile(zp) as zf:
-              names = set(zf.namelist())
+              infos = zf.infolist()
+              names = set(i.filename for i in infos)
               for req in ("moon.mod", "LICENSE", "README.md", "README.mbt.md", "panelsaw.mbt", "validator.mbt"):
                   assert req in names, f"Missing {req} in archive"
               bad = [n for n in names if any(k in n for k in ("_build/", "target/", "web/dist/", ".git/", ".mooncakes/"))]
               assert not bad, f"Forbidden entries in archive: {bad}"
-              print(f"ARCHIVE_OK path={zp} files={len(names)} sha256={sha}")
+              h_content = hashlib.sha256()
+              for name in sorted(names):
+                  data = zf.read(name)
+                  h_content.update(f"{name}:{len(data)}:{hashlib.sha256(data).hexdigest()}\n".encode("utf-8"))
+              sample = [(i.filename, hex(i.external_attr), i.compress_type) for i in infos[:3]]
+              print(f"ARCHIVE_OK path={zp} files={len(names)} bytes={os.path.getsize(zp)} sha256={sha}")
+              print(f"ARCHIVE_CONTENT_DIGEST={h_content.hexdigest().upper()}")
+              print(f"ARCHIVE_FIRST3={sample}")
           PY

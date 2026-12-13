@@ -1,8 +1,12 @@
 # PanelSaw
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.0` pre-release candidate)
+[![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-> Planned repository target: `https://github.com/aa-11aa/panelsaw` (local pre-release candidate; not yet published to GitHub, Mooncakes, or GitHub Pages).
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.0` candidate)
+
+- **GitHub Repository**: https://github.com/aa-11aa/panelsaw
+- **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
+- **Mooncakes Status**: `aa-11aa/panelsaw` (`0.1.0`) is not yet published to the Mooncakes registry.
 
 ## Overview
 

@@ -1,8 +1,13 @@
 # PanelSaw
 
+[![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **板材分级直切规划与工艺校验引擎（Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator）**
 
-> **状态说明**：当前处于 `0.1.0` 本地发布前候选阶段（拟定仓库 `https://github.com/aa-11aa/panelsaw`，尚未推送公开仓库、尚未发布至 Mooncakes、尚未部署在线 Pages，CI 工作流尚未在远端托管运行）。
+- **公开仓库**：https://github.com/aa-11aa/panelsaw
+- **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
+- **Mooncakes 包状态**：`aa-11aa/panelsaw` (`0.1.0`) 尚未发布至 Mooncakes 注册表（待后续阶段审核后发布）。
 
 ---
 
