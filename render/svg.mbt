@@ -1,4 +1,26 @@
 ///|
+/// XML 1.0 (Fifth Edition) Char production:
+/// #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF].
+fn is_xml_1_0_char(c : Char) -> Bool {
+  let cp = c.to_int()
+  cp == 0x09 ||
+  cp == 0x0A ||
+  cp == 0x0D ||
+  (cp >= 0x20 && cp <= 0xD7FF) ||
+  (cp >= 0xE000 && cp <= 0xFFFD) ||
+  (cp >= 0x10000 && cp <= 0x10FFFF)
+}
+
+///|
+/// Make a JSON-valid but XML-1.0-invalid scalar visible as a deterministic
+/// escaped code point instead of emitting a document XML parsers reject.
+fn write_xml_invalid_escape(buf : StringBuilder, c : Char) -> Unit {
+  buf.write_string("\\u{")
+  buf.write_string(c.to_int().to_string())
+  buf.write_string("}")
+}
+
+///|
 /// Escape XML special characters so arbitrary part IDs, Chinese labels, and messages
 /// produce strictly well-formed standalone SVG/XML without injection.
 pub fn escape_xml(s : String) -> String {
@@ -14,6 +36,8 @@ pub fn escape_xml(s : String) -> String {
       buf.write_string("&quot;")
     } else if c == '\'' {
       buf.write_string("&apos;")
+    } else if !is_xml_1_0_char(c) {
+      write_xml_invalid_escape(buf, c)
     } else {
       buf.write_char(c)
     }

@@ -21,6 +21,22 @@ test "render: valid 3-stage single-board SVG contains viewBox, parts, cuts, no s
 }
 
 ///|
+test "render: XML-1.0-invalid control in a legal JSON identifier stays visible but safe" {
+  let board : @panelsaw.Board = { width: 100, height: 100, }
+  let rules = @panelsaw.CutRules::simple(0, 2)
+  let parts : Array[@panelsaw.Part] = [
+    { id: "A\u{0000}B", width: 100, height: 100, allow_rotate: false, },
+  ]
+  let plan = @panelsaw.plan_vertical_first(board, rules, parts)
+  let svg = @render.render_single_board_svg(board, rules, parts, plan)
+  // Raw U+0000 is invisible/invalid in XML; render it as a deterministic visible escape.
+  assert_false(svg.contains("\u{0000}"))
+  assert_true(svg.contains("A\\u{0}B"))
+  assert_true(svg.contains("PART A\\u{0}B"))
+  assert_true(svg.contains("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"))
+}
+
+///|
 test "render: invalid plan SVG shows INVALID banner and conflict, never green PASS" {
   let board : @panelsaw.Board = { width: 1000, height: 500, }
   let rules = @panelsaw.CutRules::simple(3, 2)
