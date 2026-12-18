@@ -71,6 +71,9 @@ jobs:
       - name: Run automated CLI regression suite
         run: node scripts/cli_regression.mjs
 
+      - name: Run CLI capacity/compact-plan regression suite
+        run: node scripts/cli_capacity_regression.mjs
+
       - name: Run Wasm vs CLI parity suite
         run: node scripts/wasm_cli_parity.mjs
 
@@ -85,6 +88,18 @@ jobs:
           fi
           echo "Using browser: $BROWSER_BIN"
           PANELSAW_BROWSER="$BROWSER_BIN" node scripts/browser_regression.mjs
+
+      - name: Run browser import result-reuse regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          BROWSER_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium || command -v microsoft-edge || true)"
+          if [ -z "$BROWSER_BIN" ]; then
+            echo "No Chromium-based browser preinstalled on runner" >&2
+            exit 1
+          fi
+          echo "Using browser: $BROWSER_BIN"
+          PANELSAW_BROWSER="$BROWSER_BIN" node scripts/browser_import_regression.mjs
 
       - name: Build and verify Mooncakes candidate archive
         shell: bash

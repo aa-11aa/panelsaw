@@ -1,0 +1,340 @@
+#!/usr/bin/env node
+// Phase 6B.2.2 real-browser regression for import result reuse, request ordering,
+// failure isolation, stale-cache prevention, and full engine-output equivalence.
+// It does not modify the engine or any core planning/validation logic.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const distDir = path.join(repoRoot, "web", "dist");
+if (!fs.existsSync(path.join(distDir, "assets", "web_bridge.wasm"))) {
+  console.error("Missing web/dist/assets/web_bridge.wasm. Run `moon build --target wasm --release && node scripts/build_web.mjs` first.");
+  process.exit(1);
+}
+const examples = {
+  single: fs.readFileSync(path.join(repoRoot, "examples", "case_a_3stage_order.json"), "utf8"),
+  multi: fs.readFileSync(path.join(repoRoot, "examples", "case_c_compare_order.json"), "utf8"),
+  multi2: fs.readFileSync(path.join(repoRoot, "examples", "case_e_cross_batch_compare.json"), "utf8"),
+  cross: fs.readFileSync(path.join(repoRoot, "examples", "case_e_cross_batch_compare.json"), "utf8"),
+};
+function findBrowser() {
+  const envBin = process.env.PANELSAW_BROWSER;
+  if (envBin && fs.existsSync(envBin)) return envBin;
+  const candidates = process.platform === "win32"
+    ? ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"]
+    : process.platform === "darwin" ? ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+      : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge"];
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  throw new Error("No Chromium/Edge/Chrome executable found. Set PANELSAW_BROWSER=/path/to/browser.");
+}
+const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".wasm": "application/wasm", ".svg": "image/svg+xml; charset=utf-8" };
+function startServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const full = path.resolve(distDir, rel);
+      if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) { res.writeHead(404); res.end("Not Found"); return; }
+      res.writeHead(200, { "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream" });
+      fs.createReadStream(full).pipe(res);
+    });
+    server.listen(0, "127.0.0.1", () => resolve({ server, port: server.address().port }));
+  });
+}
+async function waitJson(url, timeoutMs = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try { const r = await fetch(url); if (r.ok) return await r.json(); } catch (_) {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+class Cdp {
+  constructor(ws) { this.ws = ws; this.nextId = 1; this.pending = new Map(); this.exceptions = []; this.consoleErrors = []; ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && this.pending.has(m.id)) { const p = this.pending.get(m.id); this.pending.delete(m.id); m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result); } else if (m.method === "Runtime.exceptionThrown") this.exceptions.push(m.params.exceptionDetails?.text || "exception"); else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") this.consoleErrors.push((m.params.args || []).map((a) => a.value ?? a.description).join(" ")); }); }
+  send(method, params = {}) { return new Promise((resolve, reject) => { const id = this.nextId++; this.pending.set(id, { resolve, reject }); this.ws.send(JSON.stringify({ id, method, params })); }); }
+  async ev(expr) { const r = await this.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error("Eval exception: " + r.exceptionDetails.text + " " + (r.exceptionDetails.exception?.description || "")); return r.result?.value; }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const browserBin = findBrowser();
+const { server, port } = await startServer();
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "panelsaw-import-regression-"));
+const debugPort = 9222 + Math.floor(Math.random() * 500);
+const proc = spawn(browserBin, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${userDataDir}`, "--window-size=1366,900", "about:blank"], { stdio: "ignore" });
+let cdp;
+let passed = 0;
+const records = [];
+function check(name, fn) {
+  return Promise.resolve().then(fn).then((rec) => { passed += 1; console.log(`BROWSER_IMPORT_PASS [${passed}] ${name}`); if (rec) records.push({ name, ...rec }); });
+}
+const baseUrl = `http://127.0.0.1:${port}/`;
+async function fresh() {
+  await cdp.send("Page.navigate", { url: `${baseUrl}?t=${Date.now()}-${Math.random()}` });
+  for (let i = 0; i < 200; i += 1) {
+    const s = await cdp.ev(`({ ready: document.readyState, backend: window.__PANELSAW_DEBUG__?.backend || "", valid: document.getElementById("valid-badge")?.textContent || "" })`);
+    if (s.ready === "complete" && s.backend && s.valid.includes("PASS")) break;
+    await sleep(100);
+  }
+  await cdp.ev(`(async () => {
+    const { PanelSawWasmEngine } = await import("/engine.js");
+    window.__importTestCalls = [];
+    if (!window.__importTestWrapped) {
+      const orig = PanelSawWasmEngine.prototype.callJson;
+      PanelSawWasmEngine.prototype.callJson = function (op, payload) {
+        const t0 = performance.now();
+        const r = orig.call(this, op, payload);
+        window.__importTestCalls.push({ op, ms: performance.now() - t0, ok: !!(r && r.ok) });
+        return r;
+      };
+      window.__importTestWrapped = true;
+    }
+    window.__importTestFullHash = async () => {
+      const lr = window.__PANELSAW_DEBUG__?.lastResult;
+      if (!lr) return null;
+      const s = JSON.stringify(lr);
+      const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+      return { sha256: [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""), chars: s.length };
+    };
+    window.__importTestSnapshot = () => ({
+      calls: window.__importTestCalls.slice(),
+      mode: window.__PANELSAW_DEBUG__?.mode || null,
+      title: document.getElementById("canvas-title")?.textContent || "",
+      valid: document.getElementById("valid-badge")?.textContent || "",
+      error: (document.getElementById("global-error")?.textContent || "").slice(0, 400),
+      kind: window.__PANELSAW_DEBUG__?.lastResult?.comparison?.kind || null,
+      strategy: window.__PANELSAW_DEBUG__?.lastResult?.comparison?.best_strategy_id || null,
+      debugCallCount: window.__PANELSAW_DEBUG__?.callCount ?? null,
+    });
+  })()`);
+  await cdp.ev("window.__importTestCalls = []");
+}
+async function snapshot() { return cdp.ev("window.__importTestSnapshot()"); }
+async function hash() { return cdp.ev("window.__importTestFullHash()"); }
+async function resetCalls() { await cdp.ev("window.__importTestCalls = []"); }
+async function uploadText(text, name = "order.json") {
+  await cdp.ev(`(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([${JSON.stringify(text)}], ${JSON.stringify(name)}, { type: "application/json" }));
+    const inp = document.getElementById("file-import-json");
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await sleep(220);
+}
+async function uploadRawBytes(bytes, name = "bad.json") {
+  await cdp.ev(`(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})], ${JSON.stringify(name)}, { type: "application/json" }));
+    const inp = document.getElementById("file-import-json");
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await sleep(220);
+}
+async function uploadTwo(text1, text2) {
+  await cdp.ev(`(() => {
+    const fire = (text, name) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([text], name, { type: "application/json" }));
+      const inp = document.getElementById("file-import-json");
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    fire(${JSON.stringify(text1)}, "first.json");
+    fire(${JSON.stringify(text2)}, "second.json");
+  })()`);
+  await sleep(900);
+}
+async function setSelect(selector, value) {
+  await cdp.ev(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw new Error("missing " + ${JSON.stringify(selector)});
+    el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await sleep(180);
+}
+async function click(selector) {
+  await cdp.ev(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error("missing " + ${JSON.stringify(selector)}); el.click(); })()`);
+  await sleep(160);
+}
+try {
+  const targets = await waitJson(`http://127.0.0.1:${debugPort}/json/list`);
+  const target = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  assert.ok(target, "No CDP page target");
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.addEventListener("open", res, { once: true }); ws.addEventListener("error", rej, { once: true }); });
+  cdp = new Cdp(ws);
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+
+  await check("multi-board VerticalFirst import uses one op6 and full output matches recomputation", async () => {
+    await fresh();
+    await uploadText(examples.multi);
+    const s1 = await snapshot(); const h1 = await hash();
+    assert.deepEqual(s1.calls.map((c) => c.op), [6]);
+    assert.equal(s1.mode, "compare");
+    assert.equal(s1.error, "");
+    assert.ok(h1 && h1.sha256);
+    await resetCalls(); await click('[data-mode="compare"]');
+    const s2 = await snapshot(); const h2 = await hash();
+    assert.deepEqual(s2.calls.map((c) => c.op), [6]);
+    assert.equal(h2.sha256, h1.sha256, "full output hash changed on recomputation");
+    return { calls: [6], full_sha256: h1.sha256, full_chars: h1.chars };
+  });
+
+  await check("multi-board HorizontalFirst import uses one op14", async () => {
+    await fresh();
+    await click('[data-mode="compare"]');
+    await setSelect("#cmp-cut-strat", "horizontal-first");
+    await resetCalls();
+    await uploadText(examples.multi);
+    const s = await snapshot(); const h = await hash();
+    assert.deepEqual(s.calls.map((c) => c.op), [14]);
+    assert.equal(s.mode, "compare");
+    assert.equal(s.error, "");
+    assert.ok(h && h.sha256);
+    return { calls: [14], full_sha256: h.sha256, full_chars: h.chars };
+  });
+
+  await check("single-board VerticalFirst import uses one op1 and full output matches recomputation", async () => {
+    await fresh();
+    await uploadText(examples.single);
+    const s1 = await snapshot(); const h1 = await hash();
+    assert.deepEqual(s1.calls.map((c) => c.op), [1]);
+    assert.equal(s1.mode, "replay");
+    assert.equal(s1.error, "");
+    assert.ok(h1 && h1.sha256);
+    await resetCalls(); await click("#btn-run-single");
+    const s2 = await snapshot(); const h2 = await hash();
+    assert.deepEqual(s2.calls.map((c) => c.op), [1]);
+    assert.equal(h2.sha256, h1.sha256, "full single-plan output hash changed on recomputation");
+    return { calls: [1], full_sha256: h1.sha256, full_chars: h1.chars };
+  });
+
+  await check("single-board HorizontalFirst import uses one op2", async () => {
+    await fresh();
+    await setSelect("#in-cut-strat", "horizontal-first");
+    await resetCalls();
+    await uploadText(examples.single);
+    const s = await snapshot(); const h = await hash();
+    assert.deepEqual(s.calls.map((c) => c.op), [2]);
+    assert.equal(s.mode, "replay");
+    assert.equal(s.error, "");
+    assert.ok(h && h.sha256);
+    return { calls: [2], full_sha256: h.sha256, full_chars: h.chars };
+  });
+
+  await check("cross-batch import uses one op8 and full output matches recomputation", async () => {
+    await fresh();
+    await uploadText(examples.cross);
+    const s1 = await snapshot(); const h1 = await hash();
+    assert.deepEqual(s1.calls.map((c) => c.op), [8]);
+    assert.equal(s1.mode, "compare");
+    assert.equal(s1.error, "");
+    assert.equal(s1.kind, "cross_batch_strategy_comparison");
+    assert.ok(h1 && h1.sha256);
+    await resetCalls(); await click('[data-mode="compare"]');
+    const s2 = await snapshot(); const h2 = await hash();
+    assert.deepEqual(s2.calls.map((c) => c.op), [8]);
+    assert.equal(h2.sha256, h1.sha256, "full cross-batch output hash changed on recomputation");
+    return { calls: [8], full_sha256: h1.sha256, full_chars: h1.chars };
+  });
+
+  await check("invalid raw-bytes import makes no engine call and preserves the previous valid result", async () => {
+    await fresh();
+    await uploadText(examples.multi);
+    const before = await snapshot(); const hBefore = await hash();
+    assert.deepEqual(before.calls.map((c) => c.op), [6]);
+    await resetCalls();
+    await uploadRawBytes([0xff, 0xfe, 0xfd]);
+    const after = await snapshot(); const hAfter = await hash();
+    assert.equal(after.calls.length, 0);
+    assert.equal(after.error.includes("INVALID_UTF8"), true);
+    assert.equal(after.mode, before.mode);
+    assert.equal(hAfter.sha256, hBefore.sha256);
+    return { invalid_calls: 0, preserved_sha256: hAfter.sha256 };
+  });
+
+  await check("invalid import followed by valid import recovers and clears pending work", async () => {
+    await fresh();
+    await uploadRawBytes([0x7b, 0x62, 0x61, 0x64]); // {bad JSON text, valid UTF-8
+    await uploadText(examples.cross);
+    const s = await snapshot(); const h = await hash();
+    assert.deepEqual(s.calls.map((c) => c.op), [8]);
+    assert.equal(s.mode, "compare");
+    assert.equal(s.error, "");
+    assert.equal(s.kind, "cross_batch_strategy_comparison");
+    assert.ok(h && h.sha256);
+    return { calls: [8], recovered_kind: s.kind, full_sha256: h.sha256 };
+  });
+
+  await check("rapid consecutive imports: the latest file wins and is not overwritten by an earlier read", async () => {
+    await fresh();
+    await resetCalls();
+    const paddedMulti = examples.multi + " ".repeat(2_000_000);
+    await uploadTwo(paddedMulti, examples.cross);
+    const s = await snapshot(); const h = await hash();
+    assert.equal(s.mode, "compare");
+    assert.equal(s.error, "");
+    assert.equal(s.kind, "cross_batch_strategy_comparison", "latest cross-batch import was not the final result");
+    assert.ok(s.calls.some((c) => c.op === 8));
+    assert.ok(h && h.sha256);
+    return { final_kind: s.kind, calls: s.calls.map((c) => c.op), full_sha256: h.sha256 };
+  });
+
+  await check("changing direction after import recomputes and does not reuse stale pending results", async () => {
+    await fresh();
+    await uploadText(examples.multi);
+    const s1 = await snapshot();
+    assert.deepEqual(s1.calls.map((c) => c.op), [6]);
+    await resetCalls();
+    await setSelect("#cmp-cut-strat", "horizontal-first");
+    const s2 = await snapshot();
+    assert.deepEqual(s2.calls.map((c) => c.op), [14]);
+    assert.equal(s2.mode, "compare");
+    await resetCalls();
+    await setSelect("#cmp-cut-strat", "vertical-first");
+    const s3 = await snapshot();
+    assert.deepEqual(s3.calls.map((c) => c.op), [6]);
+    return { op_sequence: ["6(import)", "14(direction change)", "6(direction change)"] };
+  });
+
+  await check("changing a single-board parameter after import recomputes a different plan", async () => {
+    await fresh();
+    await uploadText(examples.single);
+    const h1 = await hash();
+    const s1 = await snapshot();
+    assert.deepEqual(s1.calls.map((c) => c.op), [1]);
+    await resetCalls();
+    await cdp.ev(`(() => {
+      const row = document.querySelector('.part-row[data-pidx="0"]');
+      const w = row.querySelector('[data-pf="width"]');
+      w.value = "450";
+      w.dispatchEvent(new Event("input", { bubbles: true }));
+      document.getElementById("btn-run-single").click();
+    })()`);
+    await sleep(180);
+    const s2 = await snapshot(); const h2 = await hash();
+    assert.deepEqual(s2.calls.map((c) => c.op), [1]);
+    assert.notEqual(h2.sha256, h1.sha256, "plan output did not change after parameter edit");
+    return { calls: [1], changed_sha256: [h1.sha256, h2.sha256] };
+  });
+
+  if (cdp.exceptions.length || cdp.consoleErrors.length) {
+    throw new Error(`Uncaught exceptions=${cdp.exceptions.length} consoleErrors=${cdp.consoleErrors.join("; ")}`);
+  }
+  console.log(`ALL_IMPORT_REGRESSIONS_PASSED=${passed} UNCAUGHT_EXCEPTIONS=0 CONSOLE_ERRORS=0`);
+  console.log(`IMPORT_REGRESSION_RECORDS=${JSON.stringify(records)}`);
+} finally {
+  if (cdp) try { cdp.ws.close(); } catch (_) {}
+  try { proc.kill(); } catch (_) {}
+  server.close();
+  await sleep(300);
+  try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); } catch (_) {}
+}

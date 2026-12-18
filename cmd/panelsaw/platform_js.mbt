@@ -21,6 +21,12 @@ extern "js" fn js_set_exit_code(code : Int32) -> Unit =
   #| (c) => { if (typeof process !== "undefined") process.exitCode = c; }
 
 ///|
+/// Byte length of a MoonBit/JS string when encoded as UTF-8. Used only to
+/// warn about generated plan files that exceed the 4 MiB file-read limit.
+extern "js" fn js_utf8_byte_length(s : String) -> Int32 =
+  #| (s) => { try { return Buffer.byteLength(s, "utf8"); } catch (_) { return s.length; } }
+
+///|
 extern "js" fn js_file_exists(path : String) -> Bool =
   #| (p) => { try { return require("node:fs").existsSync(p); } catch (_) { return false; } }
 

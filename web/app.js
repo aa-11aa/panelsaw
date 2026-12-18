@@ -168,6 +168,9 @@ const state = {
   singleOrder: null,
   singleCutStrategy: "vertical-first",
   singleResult: null,
+  pendingSingleResult: null,
+  pendingSingleStrategy: null,
+  pendingSingleOrder: null,
 
   // Mode 2 (Case B) editable state
   remnantOrder: null,
@@ -181,6 +184,10 @@ const state = {
   compareOrderE: null,
   compareOrderC: null,
   compareResult: null,
+  pendingCompareResult: null,
+  pendingCompareStrategy: null,
+  pendingCompareDataset: null,
+  pendingCompareOrder: null,
   selectedCompareStrategy: "remnant-first",
   selectedCompareBatchIdx: 0,
 
@@ -202,6 +209,18 @@ const state = {
   panX: 0,
   panY: 0,
 };
+
+let importRequestSeq = 0;
+
+function clearPendingImportResults() {
+  state.pendingSingleResult = null;
+  state.pendingSingleStrategy = null;
+  state.pendingSingleOrder = null;
+  state.pendingCompareResult = null;
+  state.pendingCompareStrategy = null;
+  state.pendingCompareDataset = null;
+  state.pendingCompareOrder = null;
+}
 
 const dom = {
   engineBadge: document.getElementById("engine-badge"),
@@ -804,7 +823,14 @@ function readSingleFormIntoState() {
 function runSinglePlan() {
   if (!state.engine) return;
   showGlobalError("");
-  const res = state.engine.planSingle(state.singleOrder, state.singleCutStrategy);
+  const hasPending = state.pendingSingleResult
+    && state.pendingSingleOrder === state.singleOrder
+    && state.pendingSingleStrategy === state.singleCutStrategy;
+  const pendingResult = hasPending ? state.pendingSingleResult : null;
+  clearPendingImportResults();
+  const res = hasPending
+    ? pendingResult
+    : state.engine.planSingle(state.singleOrder, state.singleCutStrategy);
   state.singleResult = res;
   if (!res.ok) {
     setValidBadge("err", "输入非法");
@@ -1227,9 +1253,18 @@ function renderCompareModeLeft() {
 function runCompareMode() {
   if (!state.engine) return;
   showGlobalError("");
-  const res = state.compareDataset === "case_e"
-    ? state.engine.compareCrossBatch(state.compareOrderE, state.compareCutStrategy)
-    : state.engine.compareMulti(state.compareOrderC, state.compareCutStrategy);
+  const hasPending = state.pendingCompareResult
+    && state.pendingCompareOrder
+      === (state.compareDataset === "case_e" ? state.compareOrderE : state.compareOrderC)
+    && state.pendingCompareDataset === state.compareDataset
+    && state.pendingCompareStrategy === state.compareCutStrategy;
+  const pendingResult = hasPending ? state.pendingCompareResult : null;
+  clearPendingImportResults();
+  const res = hasPending
+    ? pendingResult
+    : (state.compareDataset === "case_e"
+      ? state.engine.compareCrossBatch(state.compareOrderE, state.compareCutStrategy)
+      : state.engine.compareMulti(state.compareOrderC, state.compareCutStrategy));
   state.compareResult = res;
   if (!res.ok) {
     setValidBadge("err", "比较输入错误");
@@ -1582,6 +1617,7 @@ function importOrderJsonText(rawText) {
     showGlobalError("导入失败：MoonBit Wasm 引擎尚未就绪。");
     return { ok: false, error: "引擎未就绪" };
   }
+  clearPendingImportResults();
   const failImport = (reason) => {
     showGlobalError(`本次 JSON 导入失败：${reason}。当前工作台仍保留上一份有效方案（未被覆盖，下载与校验状态均对应上一份有效方案）。`);
     return { ok: false, error: reason };
@@ -1611,11 +1647,17 @@ function importOrderJsonText(rawText) {
       return failImport("单板订单的 parts 必须为非空数组");
     }
     // Pass rawText verbatim so MoonBit protocol parser checks exact Int64 & unknown fields
-    const probe = state.engine.callJson(1, rawText);
+    const probe = state.engine.callJson(
+      state.singleCutStrategy === "horizontal-first" ? 2 : 1,
+      rawText,
+    );
     if (!probe.ok) {
       return failImport(`协议校验拒绝 (${probe.error_code || "ProtocolError"})：${probe.error_message || "字段不合法"}`);
     }
     showGlobalError("");
+    state.pendingSingleResult = probe;
+    state.pendingSingleStrategy = state.singleCutStrategy;
+    state.pendingSingleOrder = obj;
     state.singleOrder = obj;
     switchMode("replay");
     return { ok: true, kind: "single_board_order" };
@@ -1628,11 +1670,18 @@ function importOrderJsonText(rawText) {
     if (!Array.isArray(obj.order.parts) || obj.order.parts.length === 0) {
       return failImport("多板订单的 order.parts 必须为非空数组");
     }
-    const probe = state.engine.callJson(6, rawText);
+    const probe = state.engine.callJson(
+      state.compareCutStrategy === "horizontal-first" ? 14 : 6,
+      rawText,
+    );
     if (!probe.ok) {
       return failImport(`协议校验拒绝 (${probe.error_code || "ProtocolError"})：${probe.error_message || "字段不合法"}`);
     }
     showGlobalError("");
+    state.pendingCompareResult = probe;
+    state.pendingCompareStrategy = state.compareCutStrategy;
+    state.pendingCompareDataset = "case_c";
+    state.pendingCompareOrder = obj;
     state.compareOrderC = obj;
     state.compareDataset = "case_c";
     switchMode("compare");
@@ -1652,11 +1701,18 @@ function importOrderJsonText(rawText) {
         return failImport(`跨批次订单 batches[${i}].order.parts 必须为非空数组`);
       }
     }
-    const probe = state.engine.callJson(8, rawText);
+    const probe = state.engine.callJson(
+      state.compareCutStrategy === "horizontal-first" ? 13 : 8,
+      rawText,
+    );
     if (!probe.ok) {
       return failImport(`协议校验拒绝 (${probe.error_code || "ProtocolError"})：${probe.error_message || "字段不合法"}`);
     }
     showGlobalError("");
+    state.pendingCompareResult = probe;
+    state.pendingCompareStrategy = state.compareCutStrategy;
+    state.pendingCompareDataset = "case_e";
+    state.pendingCompareOrder = obj;
     state.compareOrderE = obj;
     state.compareDataset = "case_e";
     switchMode("compare");
@@ -1706,17 +1762,23 @@ function decodeStrictUtf8Bytes(arrayBuffer) {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!file) return;
+    const requestSeq = ++importRequestSeq;
+    clearPendingImportResults();
     try {
       const buf = await file.arrayBuffer();
+      if (requestSeq !== importRequestSeq) return;
       const decoded = decodeStrictUtf8Bytes(buf);
       if (!decoded.ok) {
+        if (requestSeq !== importRequestSeq) return;
         showGlobalError(
           `本次 JSON 导入失败 (${decoded.code})：${decoded.message}。当前工作台仍保留上一份有效方案（未被覆盖，下载与校验状态均对应上一份有效方案）。`,
         );
         return;
       }
+      if (requestSeq !== importRequestSeq) return;
       importOrderJsonText(decoded.text);
     } catch (_) {
+      if (requestSeq !== importRequestSeq) return;
       showGlobalError("本地文件读取失败，请确认文件可读后重试。当前仍保留上一份有效方案。");
     }
   });

@@ -27,6 +27,7 @@ fn cli_help_text() -> String {
     #|  --stock-strategy <name>       new-first | remnant-first | best-fit (default: remnant-first)
     #|  --cut-strategy <name>         vertical-first | horizontal-first (default: vertical-first)
     #|  --force                       Allow overwriting an existing output file
+    #|  --compact                     Emit compact (no-whitespace) JSON for plan outputs
     #|
     #|Exit Codes:
     #|  0  Command succeeded (complete plan, valid check/validation, or export complete)
@@ -142,6 +143,7 @@ priv struct CliOpts {
   mut stock_strategy : @lib.StockSelectionStrategy
   mut cut_strategy : @lib.PlanStrategy
   mut force : Bool
+  mut compact : Bool
 }
 
 ///|
@@ -153,12 +155,16 @@ fn parse_opts(args : Array[String], start : Int32) -> Result[CliOpts, String] {
     stock_strategy: RemnantFirst,
     cut_strategy: VerticalFirst,
     force: false,
+    compact: false,
   }
   let mut i = start
   while i < args.length() {
     let flag = args[i]
     if flag == "--force" {
       opts.force = true
+      i = i + 1
+    } else if flag == "--compact" {
+      opts.compact = true
       i = i + 1
     } else if flag == "--input" {
       if i + 1 >= args.length() {
@@ -337,6 +343,28 @@ fn run_check(opts : CliOpts) -> Unit {
 }
 
 ///|
+const PLAN_READ_LIMIT : Int32 = 4_194_304
+
+///|
+fn run_plan_json(v : @protocol.JsonVal, compact : Bool) -> String {
+  @protocol.stringify_json(v, pretty=!compact)
+}
+
+///|
+fn warn_if_plan_exceeds_read_limit(content : String, compact : Bool) -> Unit {
+  let chars = content.length()
+  let bytes = js_utf8_byte_length(content)
+  if chars > PLAN_READ_LIMIT || bytes > PLAN_READ_LIMIT {
+    let detail = if compact {
+      "compact plan output is \{chars} chars / \{bytes} UTF-8 bytes and still exceeds the 4,194,304-byte CLI --plan read limit; the plan was written without truncation but cannot be re-read by this CLI"
+    } else {
+      "plan output is \{chars} chars / \{bytes} UTF-8 bytes and exceeds the 4,194,304-byte CLI --plan read limit; the plan was written but cannot be re-read by this CLI; use --compact to reduce formatting whitespace"
+    }
+    js_stderr_write("warning: \{detail}.\n")
+  }
+}
+
+///|
 fn run_plan(opts : CliOpts) -> Unit {
   let in_path = match opts.input {
     Some(p) => p
@@ -370,8 +398,9 @@ fn run_plan(opts : CliOpts) -> Unit {
             doc.parts,
             opts.cut_strategy,
           )
-          let out_json = @protocol.stringify_json(
+          let out_json = run_plan_json(
             @protocol.encode_single_board_plan(plan, validation=Some(val)),
+            opts.compact,
           )
           match
             write_output_safe(
@@ -381,6 +410,7 @@ fn run_plan(opts : CliOpts) -> Unit {
               out_json,
             ) {
             Ok(_) => {
+              warn_if_plan_exceeds_read_limit(out_json, opts.compact)
               let code = if plan.status == Complete && val.is_valid {
                 0
               } else {
@@ -410,12 +440,13 @@ fn run_plan(opts : CliOpts) -> Unit {
             plan,
             closing,
           )
-          let out_json = @protocol.stringify_json(
+          let out_json = run_plan_json(
             @protocol.encode_multi_board_plan(
               plan,
               closing,
               validation=Some(val),
             ),
+            opts.compact,
           )
           match
             write_output_safe(
@@ -425,6 +456,7 @@ fn run_plan(opts : CliOpts) -> Unit {
               out_json,
             ) {
             Ok(_) => {
+              warn_if_plan_exceeds_read_limit(out_json, opts.compact)
               let code = if plan.status == Complete && val.is_valid {
                 0
               } else {
