@@ -136,6 +136,7 @@ class CdpClient {
     fs.writeFileSync(path.join(shotsDir, `${name}.png`), Buffer.from(data, "base64"));
   }
 }
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const browserBin = findBrowser();
 const { server, port } = await startStaticServer();
@@ -418,6 +419,112 @@ try {
     const rOk = await uploadRawBytes(Array.from(baseBytes));
     assert.equal(rOk.err, "");
     assert.ok(rOk.badge.includes("PASS"));
+  });
+
+  await check("Layout: 16 desktop resolution x mode combinations have no unexpected horizontal overflow, clipping or control overlap", async () => {
+    const resolutions = [[1280, 720], [1366, 768], [1440, 900], [1920, 1080]];
+    const modes = ["replay", "remnant", "compare", "conflict"];
+    for (const [w, h] of resolutions) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+      for (const mode of modes) {
+        await cdp.evalExpr(`document.querySelector('[data-mode="${mode}"]').click()`);
+        await sleep(350);
+        if (mode === "replay") {
+          await cdp.evalExpr(`document.getElementById("preset-a-3stage").click()`);
+          await sleep(200);
+        } else if (mode === "remnant") {
+          await cdp.evalExpr(`document.getElementById("btn-run-remnant")?.click()`);
+          await sleep(200);
+        } else if (mode === "conflict") {
+          await cdp.evalExpr(`document.getElementById("btn-cf-cut")?.click()`);
+          await sleep(200);
+        }
+        const m = await cdp.evalExpr(`(() => {
+          const lb = document.getElementById("left-body"), rb = document.getElementById("right-body"), lp = document.getElementById("left-panel");
+          const lbRect = lb.getBoundingClientRect(), lpRect = lp.getBoundingClientRect();
+          const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const panelEls = [...lp.querySelectorAll("input,select,button,label,textarea")].filter(visible);
+          const clipped = panelEls.filter((el) => { const r = el.getBoundingClientRect(); return r.left < lpRect.left - 1 || r.right > lpRect.right + 1; }).map((el) => el.id || el.tagName);
+          const bodyEls = [...lb.querySelectorAll("input,select,button,label,textarea")].filter(visible);
+          const controls = bodyEls.filter((el) => /^(INPUT|SELECT|BUTTON|TEXTAREA)$/.test(el.tagName));
+          const labels = bodyEls.filter((el) => el.tagName === "LABEL");
+          const intersects = (a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return Math.min(ra.right, rb.right) > Math.max(ra.left, rb.left) + 1 && Math.min(ra.bottom, rb.bottom) > Math.max(ra.top, rb.top) + 1; };
+          const overlaps = [];
+          for (let i = 0; i < controls.length; i += 1) for (let j = i + 1; j < controls.length; j += 1) {
+            const a = controls[i], b = controls[j];
+            if (a.contains(b) || b.contains(a)) continue;
+            if (intersects(a, b)) overlaps.push((a.id || a.tagName) + "~" + (b.id || b.tagName));
+          }
+          for (const lab of labels) for (const c of controls) {
+            if (lab.contains(c) || c.contains(lab)) continue;
+            if (intersects(lab, c)) overlaps.push("label~" + (c.id || c.tagName));
+          }
+          const disabled = [...controls, ...panelEls.filter((el) => el.tagName === "INPUT" || el.tagName === "SELECT")].filter((el) => el.disabled || el.readOnly).map((el) => el.id || el.tagName);
+          const tabs = document.querySelector(".mode-tabs")?.getBoundingClientRect();
+          const status = document.querySelector(".status-group")?.getBoundingClientRect();
+          return {
+            mode: window.__PANELSAW_DEBUG__.mode,
+            pageScrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+            leftBodyScrollWidth: lb.scrollWidth,
+            leftBodyClientWidth: lb.clientWidth,
+            rightBodyScrollWidth: rb.scrollWidth,
+            rightBodyClientWidth: rb.clientWidth,
+            clipped,
+            overlaps,
+            disabled,
+            tabsStatusOverlap: !!(tabs && status && Math.min(tabs.right, status.right) > Math.max(tabs.left, status.left) + 1 && Math.min(tabs.bottom, status.bottom) > Math.max(tabs.top, status.top) + 1),
+          };
+        })()`);
+        assert.equal(m.mode, mode, `${w}x${h} ${mode}: mode`);
+        assert.ok(m.pageScrollWidth <= m.innerWidth + 1, `${w}x${h} ${mode}: page horizontal overflow ${m.pageScrollWidth}/${m.innerWidth}`);
+        assert.ok(m.leftBodyScrollWidth <= m.leftBodyClientWidth + 1, `${w}x${h} ${mode}: left panel overflow ${m.leftBodyScrollWidth}/${m.leftBodyClientWidth}`);
+        assert.ok(m.rightBodyScrollWidth <= m.rightBodyClientWidth + 1, `${w}x${h} ${mode}: right panel overflow ${m.rightBodyScrollWidth}/${m.rightBodyClientWidth}`);
+        assert.equal(m.clipped.length, 0, `${w}x${h} ${mode}: clipped controls ${JSON.stringify(m.clipped)}`);
+        assert.equal(m.overlaps.length, 0, `${w}x${h} ${mode}: overlapping controls/labels ${JSON.stringify(m.overlaps)}`);
+        assert.equal(m.disabled.length, 0, `${w}x${h} ${mode}: disabled/read-only controls ${JSON.stringify(m.disabled)}`);
+        assert.equal(m.tabsStatusOverlap, false, `${w}x${h} ${mode}: tabs overlap status`);
+        console.log(`LAYOUT_PASS ${w}x${h} ${mode} left=${m.leftBodyScrollWidth}/${m.leftBodyClientWidth} right=${m.rightBodyScrollWidth}/${m.rightBodyClientWidth} page=${m.pageScrollWidth}/${m.innerWidth}`);
+        await cdp.screenshot(`layout_${w}x${h}_${mode}`);
+      }
+    }
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  });
+
+  await check("Canvas zoom, pan and cut replay controls remain functional after layout fixes", async () => {
+    await cdp.evalExpr(`document.querySelector('[data-mode="replay"]').click()`);
+    await sleep(200);
+    await cdp.evalExpr(`document.getElementById("preset-a-3stage").click()`);
+    await sleep(250);
+    const initial = await cdp.evalExpr(`document.querySelector("#cut-svg > g")?.getAttribute("transform") || ""`);
+    await cdp.evalExpr(`document.getElementById("btn-zoom-in").click()`);
+    await sleep(80);
+    const zoomed = await cdp.evalExpr(`document.querySelector("#cut-svg > g")?.getAttribute("transform") || ""`);
+    assert.notEqual(zoomed, initial, "zoom-in must change the SVG transform");
+    await cdp.evalExpr(`document.getElementById("btn-zoom-reset").click()`);
+    await sleep(80);
+    const reset = await cdp.evalExpr(`document.querySelector("#cut-svg > g")?.getAttribute("transform") || ""`);
+    assert.equal(reset, initial, "zoom reset must restore the initial SVG transform");
+    await cdp.evalExpr(`(() => {
+      const vp = document.getElementById("canvas-viewport");
+      const r = vp.getBoundingClientRect();
+      vp.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.left + 80, clientY: r.top + 80 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: r.left + 160, clientY: r.top + 130 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    })()`);
+    await sleep(80);
+    const panned = await cdp.evalExpr(`document.querySelector("#cut-svg > g")?.getAttribute("transform") || ""`);
+    assert.notEqual(panned, reset, "pointer pan must change the SVG transform");
+    await cdp.evalExpr(`document.getElementById("btn-zoom-reset").click()`);
+    await cdp.evalExpr(`document.getElementById("btn-step-start").click()`);
+    await sleep(80);
+    assert.equal(await cdp.evalExpr(`document.getElementById("step-indicator").textContent`), "Step 0 / 6");
+    await cdp.evalExpr(`document.getElementById("btn-step-next").click()`);
+    await sleep(80);
+    assert.equal(await cdp.evalExpr(`document.getElementById("step-indicator").textContent`), "Step 1 / 6");
+    await cdp.evalExpr(`document.getElementById("btn-step-end").click()`);
+    await sleep(80);
+    assert.equal(await cdp.evalExpr(`document.getElementById("step-indicator").textContent`), "Step 6 / 6");
   });
 
   assert.equal(cdp.exceptions.length, 0, `Uncaught exceptions: ${cdp.exceptions.join("; ")}`);
