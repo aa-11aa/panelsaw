@@ -1,4 +1,5 @@
 import { PanelSawWasmEngine } from "./engine.js";
+import { describeDiagnostic, describeIssueLocation } from "./diagnostics.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAX_DIMENSION = 1_000_000;
@@ -1400,19 +1401,16 @@ function runConflictMode() {
       <div class="ledger-box">该对照证明：Case D 订单本身存在合法贯穿直切方案；此前被拒绝的是<strong>非法外部切割序列</strong>，而非订单无解。</div>
     `;
   } else {
-    const zhReason = first && first.code === "InvalidCutPosition"
-      ? "第 2 刀要求在父板 N1（宽 400 mm）上于位置 450 mm 垂直落刀，超出父板边界，无法执行贯穿直切。"
-      : first && first.code === "StageDirectionMismatch"
-        ? "第 3 刀声明为 Stage 2 垂直切割，但同阶段（Stage 2）已建立水平方向且相邻阶段必须交替，违反分级直切工艺约束。"
-        : (first ? first.message : "外部切割方案违反工艺约束。");
+    const zhReason = first ? describeDiagnostic(first) : "外部切割方案违反工艺约束。";
+    const issueLocation = first ? describeIssueLocation(first) : "";
     setValidBadge("err", `INVALID · ${first ? first.code : "REJECTED"}`);
-    showCanvasAlert("err", `独立校验拒绝 [${first ? first.code : "ERROR"}] 第 ${first ? first.step : "?"} 刀（父板 N${first ? first.parent_id : "?"}）：${zhReason}`);
+    showCanvasAlert("err", `独立校验拒绝：${zhReason}`);
     dom.canvasTitle.textContent = `不可切割冲突定位 — ${first ? first.code : "INVALID"}`;
     dom.canvasSubtitle.textContent = `结论范围: ${val.conclusion_scope}（仅判定当前方案不可执行，不宣称订单无解）`;
     dom.rightBody.innerHTML = `
       <div class="kv-grid">
-        <div class="kv-card err"><div class="k">错误码</div><div class="v" style="font-size:12px;">${escHtml(first ? first.code : "ERROR")}</div></div>
-        <div class="kv-card err"><div class="k">出错刀次 / 父板</div><div class="v">第 ${first ? first.step : "?"} 刀 / N${first ? first.parent_id : "?"}</div></div>
+        <div class="kv-card err" style="grid-column: 1 / -1;"><div class="k">错误码</div><div class="v" style="font-size:12px;">${escHtml(first ? first.code : "ERROR")}</div></div>
+        <div class="kv-card err" style="grid-column: 1 / -1;"><div class="k">出错刀次 / 父板</div><div class="v">${escHtml(issueLocation || "—")}</div></div>
       </div>
       <div class="ledger-box" style="border-color:#dc2626;background:#fee2e2;color:#991b1b;">
         <div style="font-weight:700;margin-bottom:4px;">中文诊断说明</div>

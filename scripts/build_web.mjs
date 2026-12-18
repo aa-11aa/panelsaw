@@ -19,7 +19,7 @@ fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(assetsDir, { recursive: true });
 fs.mkdirSync(examplesDist, { recursive: true });
 
-for (const name of ["index.html", "styles.css", "engine.js", "app.js"]) {
+for (const name of ["index.html", "styles.css", "engine.js", "app.js", "diagnostics.js"]) {
   fs.copyFileSync(path.join(repoRoot, "web", name), path.join(distDir, name));
 }
 

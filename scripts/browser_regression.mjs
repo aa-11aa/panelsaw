@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { DIAGNOSTIC_CASES } from "./diagnostic_cases.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(repoRoot, "web", "dist");
@@ -419,6 +420,91 @@ try {
     const rOk = await uploadRawBytes(Array.from(baseBytes));
     assert.equal(rOk.err, "");
     assert.ok(rOk.badge.includes("PASS"));
+  });
+
+  await check("Case D built-in diagnostics are rendered from live engine fields", async () => {
+    await cdp.evalExpr(`document.querySelector('[data-mode="conflict"]').click()`);
+    await sleep(200);
+    await cdp.evalExpr(`document.getElementById("btn-cf-cut").click()`);
+    await sleep(250);
+    const cut = await cdp.evalExpr(`(() => {
+      const r = window.__PANELSAW_DEBUG__.lastResult;
+      const issue = r?.validation?.result?.issues?.[0] ?? null;
+      return { issue, alert: document.getElementById("canvas-alert").textContent, right: document.getElementById("right-body").textContent };
+    })()`);
+    assert.equal(cut.issue.code, "InvalidCutPosition");
+    assert.equal(cut.issue.step, 2);
+    assert.equal(cut.issue.parent_id, 1);
+    assert.equal(cut.issue.expected, "0 < position < 400");
+    assert.equal(cut.issue.actual, "position = 450");
+    for (const s of ["InvalidCutPosition", "切割位置越界", "第 2 刀", "父板 N1", "450", "400"]) {
+      assert.ok(cut.alert.includes(s), `built-in InvalidCutPosition alert missing ${s}: ${cut.alert}`);
+    }
+    for (const s of ["InvalidCutPosition", "第 2 刀", "父板 N1", "0 < position < 400", "position = 450", "Cut position is outside the parent panel span."]) {
+      assert.ok(cut.right.includes(s), `built-in InvalidCutPosition right panel missing ${s}`);
+    }
+    await cdp.evalExpr(`document.getElementById("btn-cf-stage").click()`);
+    await sleep(250);
+    const stage = await cdp.evalExpr(`(() => {
+      const r = window.__PANELSAW_DEBUG__.lastResult;
+      const issue = r?.validation?.result?.issues?.[0] ?? null;
+      return { issue, alert: document.getElementById("canvas-alert").textContent, right: document.getElementById("right-body").textContent };
+    })()`);
+    assert.equal(stage.issue.code, "StageDirectionMismatch");
+    assert.equal(stage.issue.step, 3);
+    assert.equal(stage.issue.parent_id, 2);
+    assert.equal(stage.issue.expected, "Horizontal for stage 2");
+    assert.equal(stage.issue.actual, "Vertical");
+    for (const s of ["StageDirectionMismatch", "阶段方向冲突", "第 3 刀", "父板 N2", "阶段 2", "横切", "纵切"]) {
+      assert.ok(stage.alert.includes(s), `built-in StageDirectionMismatch alert missing ${s}: ${stage.alert}`);
+    }
+    for (const s of ["StageDirectionMismatch", "第 3 刀", "父板 N2", "Horizontal for stage 2", "Vertical", "Cut direction violates same-stage consistency or adjacent-stage alternation."]) {
+      assert.ok(stage.right.includes(s), `built-in StageDirectionMismatch right panel missing ${s}`);
+    }
+  });
+
+  await check("Five additional Case D counterexamples use the real Wasm engine and field-derived diagnostics", async () => {
+    const slimCases = DIAGNOSTIC_CASES.map(({ name, order, plan }) => ({ name, order, plan }));
+    const results = await cdp.evalExpr(`(async () => {
+      const { PanelSawWasmEngine } = await import("/engine.js");
+      const { describeDiagnostic } = await import("/diagnostics.js");
+      const engine = await PanelSawWasmEngine.load("/assets/web_bridge.wasm");
+      const cases = ${JSON.stringify(slimCases)};
+      return cases.map((c) => {
+        const r = engine.validateSingleExternal(c.order, c.plan);
+        const validation = r.validation || {};
+        const issue = (validation.result && validation.result.issues || [])[0] || null;
+        return {
+          name: c.name,
+          valid: validation.is_valid,
+          scope: validation.conclusion_scope,
+          issue,
+          zh: issue ? describeDiagnostic(issue) : null,
+        };
+      });
+    })()`);
+    assert.equal(results.length, DIAGNOSTIC_CASES.length);
+    for (let i = 0; i < results.length; i += 1) {
+      const expected = DIAGNOSTIC_CASES[i].expect;
+      const r = results[i];
+      assert.equal(r.valid, false, `${r.name}: plan must be rejected`);
+      assert.equal(r.scope, "plan_unexecutable_order_feasibility_unproven", `${r.name}: scope`);
+      assert.ok(r.issue, `${r.name}: missing issue`);
+      assert.equal(r.issue.code, expected.code, `${r.name}: code`);
+      assert.equal(r.issue.step, expected.step, `${r.name}: step`);
+      assert.equal(r.issue.parent_id, expected.parentId, `${r.name}: parent`);
+      assert.equal(r.issue.expected, expected.expected, `${r.name}: raw expected`);
+      assert.equal(r.issue.actual, expected.actual, `${r.name}: raw actual`);
+      assert.ok(r.zh && r.zh.includes(expected.code), `${r.name}: Chinese text missing engine code: ${r.zh}`);
+      for (const s of expected.include) {
+        assert.ok(r.zh.includes(s), `${r.name}: Chinese text missing ${JSON.stringify(s)}: ${r.zh}`);
+      }
+      for (const s of expected.exclude) {
+        assert.ok(!r.zh.includes(s), `${r.name}: Chinese text unexpectedly hardcodes ${JSON.stringify(s)}: ${r.zh}`);
+      }
+      console.log(`DIAG_CASE ${r.name} code=${r.issue.code} step=${r.issue.step} parent=${r.issue.parent_id} expected=${r.issue.expected} actual=${r.issue.actual} :: ${r.zh}`);
+    }
+    console.log(`DIAG_CASES_PASSED=${results.length}`);
   });
 
   await check("Layout: 16 desktop resolution x mode combinations have no unexpected horizontal overflow, clipping or control overlap", async () => {
