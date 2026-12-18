@@ -23,6 +23,8 @@ moon run --target js cmd/panelsaw -- --version
 - Input files are read as raw bytes (4 MiB limit), reject UTF-8 BOM (`EF BB BF`), and use fatal UTF-8 decoding (rejecting invalid bytes instead of silently substituting `U+FFFD`).
 - File writes use sibling temp file + atomic rename so failures never leave half-written outputs.
 - `plan --compact` emits the same plan JSON without formatting whitespace; default `plan` output remains pretty JSON. Outputs larger than the 4 MiB `--plan` read limit are still written but produce a stderr warning; if the compact form still exceeds 4 MiB the warning says so and the content is not truncated. A generated plan must fit the 4 MiB `--plan` limit to be re-read by `validate/svg/replay/batch`.
+- `check` on a `multi_board_order` validates the opening inventory, each added new board, and the post-admission inventory consistency (so a new board cannot neutralize an existing historical-remnant conflict). It does not run the planner.
+- SVG rendering keeps the JSON identifiers unchanged and displays XML-1.0-invalid control scalars as deterministic visible `\u{...}` escapes, so successful SVG exports remain parseable XML.
 
 ## 2. Reproducible Demo Workflows
 
