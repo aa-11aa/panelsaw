@@ -144,6 +144,37 @@ try {
     assert.match(v.stderr, /FILE_TOO_LARGE/);
   });
 
+  // 7. The reviewer's exact boundary: compact plan content is 4,194,304 bytes.
+  //    --output writes exactly that and must not warn; stdout adds its final LF
+  //    (4,194,305 actual bytes) and must warn even though the in-memory JSON
+  //    string alone is exactly at the limit.
+  const longId = "X".repeat(4_193_357);
+  const boundaryOrder = { schema_version: 1, kind: "single_board_order", board: { width: 100, height: 100 }, rules: { kerf: 0, max_stages: 2 }, parts: [{ id: longId, width: 100, height: 100, allow_rotate: false }] };
+  const boundaryOrderPath = write(path.join(work, "boundary-order.json"), JSON.stringify(boundaryOrder));
+  const boundaryOut = path.join(work, "boundary-out.json");
+  r = run(["plan", "--input", boundaryOrderPath, "--compact", "--output", boundaryOut]);
+  ck("exact 4,194,304-byte compact file writes silently and is readable", () => {
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, "");
+    assert.equal(fs.statSync(boundaryOut).size, MAX);
+    const v = run(["validate", "--input", boundaryOrderPath, "--plan", boundaryOut]);
+    assert.equal(v.status, 0, v.stderr);
+  });
+  const stdoutRun = spawnSync(process.execPath, [cli, "plan", "--input", boundaryOrderPath, "--compact"], { cwd: repoRoot, encoding: null, timeout: 180000, maxBuffer: 128 * 1024 * 1024 });
+  const stdoutPlan = path.join(work, "boundary-stdout.json");
+  if (stdoutRun.stdout) fs.writeFileSync(stdoutPlan, stdoutRun.stdout);
+  ck("stdout trailing LF is counted: 4,194,305 actual bytes triggers warning", () => {
+    assert.equal(stdoutRun.status, 0, stdoutRun.stderr?.toString?.() || "");
+    assert.equal(stdoutRun.stdout.length, MAX + 1);
+    assert.ok(fs.existsSync(stdoutPlan));
+    assert.equal(fs.statSync(stdoutPlan).size, MAX + 1);
+    assert.match(stdoutRun.stderr.toString(), /4194305 UTF-8 bytes/);
+    assert.match(stdoutRun.stderr.toString(), /still exceeds the 4,194,304-byte CLI --plan read limit/);
+    const v = run(["validate", "--input", boundaryOrderPath, "--plan", stdoutPlan]);
+    assert.equal(v.status, 1);
+    assert.match(v.stderr, /FILE_TOO_LARGE/);
+  });
+
   console.log(`ALL_CAPACITY_REGRESSIONS_PASSED=${passed}`);
 } finally {
   try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) {}

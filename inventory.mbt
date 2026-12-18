@@ -438,6 +438,18 @@ pub fn validate_stock_item(
       }
     }
     ReusableRemnant => {
+      if item.origin_board_id == item.id {
+        issues.push(
+          make_batch_issue(
+            LineageCycleDetected,
+            "origin_board_id != self",
+            item.origin_board_id,
+            "ReusableRemnant origin_board_id is self-referential; the root board and remnant IDs share one stock-ID namespace.",
+            batch_id~,
+            stock_id=Some(item.id),
+          ),
+        )
+      }
       match item.parent_stock_id {
         None =>
           issues.push(
@@ -778,7 +790,111 @@ pub fn validate_inventory_integrity(
                 )
               }
             }
-            None => ()
+            None =>
+              // The immediate parent is absent from the snapshot. If the declared
+              // origin board is known, it is an authoritative root: it must be a
+              // Consumed NewBoard, and it must agree with the descendant's metadata
+              // and bounds. This closes the "missing middle parent" bypass without
+              // requiring a complete historical tree.
+              match by_id.get(item.origin_board_id) {
+                Some(root) =>
+                  if root.kind != NewBoard {
+                    issues.push(
+                      make_batch_issue(
+                        LineageOriginMismatch,
+                        "known origin_board_id \{root.id} = NewBoard",
+                        "known origin_board_id \{root.id} = \{@debug.to_string(root.kind)}",
+                        "Known origin_board_id must identify a Consumed NewBoard root.",
+                        batch_id~,
+                        stock_id=Some(item.id),
+                        board_id=Some(root.id),
+                      ),
+                    )
+                  } else {
+                    match root.status {
+                      Available =>
+                        issues.push(
+                          make_batch_issue(
+                            ParentStillAvailable,
+                            "known origin board \{root.id} status = Consumed",
+                            "origin board \{root.id} is still Available while descendant remnant \{item.id} exists",
+                            "Known origin board is still Available; a descendant remnant from it cannot coexist with the unconsumed root.",
+                            batch_id~,
+                            stock_id=Some(item.id),
+                            board_id=Some(root.id),
+                          ),
+                        )
+                      Scrapped =>
+                        issues.push(
+                          make_batch_issue(
+                            ParentScrapped,
+                            "known origin board \{root.id} status = Consumed",
+                            "origin board \{root.id} is Scrapped",
+                            "Scrapped origin board cannot produce a reusable descendant remnant.",
+                            batch_id~,
+                            stock_id=Some(item.id),
+                            board_id=Some(root.id),
+                          ),
+                        )
+                      Consumed => ()
+                    }
+                    if item.width > root.width ||
+                      item.height > root.height ||
+                      stock_area(item) > stock_area(root) {
+                      issues.push(
+                        make_batch_issue(
+                          RemnantExceedsParent,
+                          "descendant dimensions/area <= known origin board \{root.id} \{root.width}x\{root.height}",
+                          "remnant \{item.width}x\{item.height}",
+                          "Descendant remnant dimensions or area exceed its known origin board.",
+                          batch_id~,
+                          stock_id=Some(item.id),
+                          board_id=Some(root.id),
+                        ),
+                      )
+                    }
+                    if item.material != root.material {
+                      issues.push(
+                        make_batch_issue(
+                          MaterialMismatch,
+                          root.material,
+                          item.material,
+                          "Descendant remnant material conflicts with known origin board.",
+                          batch_id~,
+                          stock_id=Some(item.id),
+                          board_id=Some(root.id),
+                        ),
+                      )
+                    }
+                    if item.thickness != root.thickness {
+                      issues.push(
+                        make_batch_issue(
+                          ThicknessMismatch,
+                          "\{root.thickness}",
+                          "\{item.thickness}",
+                          "Descendant remnant thickness conflicts with known origin board.",
+                          batch_id~,
+                          stock_id=Some(item.id),
+                          board_id=Some(root.id),
+                        ),
+                      )
+                    }
+                    if item.grain != root.grain {
+                      issues.push(
+                        make_batch_issue(
+                          IllegalGrainRotation,
+                          format_grain(root.grain),
+                          format_grain(item.grain),
+                          "Descendant remnant grain direction conflicts with known origin board.",
+                          batch_id~,
+                          stock_id=Some(item.id),
+                          board_id=Some(root.id),
+                        ),
+                      )
+                    }
+                  }
+                None => ()
+              }
           }
         None => ()
       }
@@ -790,6 +906,18 @@ pub fn validate_inventory_integrity(
   //    (Available, Consumed, Scrapped), without double-counting grandchildren.
   //    Verification boundary: cumulative area <= parent_area is a necessary condition for
   //    historical snapshots lacking original cut trees, not a proof of geometric realizability.
+  let roots_with_missing_parent : Map[String, Bool] = Map([])
+  for item in inventory.items {
+    if item.kind == ReusableRemnant {
+      match item.parent_stock_id {
+        Some(pid) =>
+          if !by_id.contains(pid) && by_id.contains(item.origin_board_id) {
+            roots_with_missing_parent[item.origin_board_id] = true
+          }
+        None => ()
+      }
+    }
+  }
   let direct_children : Map[String, Array[StockItem]] = Map([])
   for item in inventory.items {
     if item.kind == ReusableRemnant {
@@ -809,12 +937,85 @@ pub fn validate_inventory_integrity(
     // direct siblings claiming different source_batch_id values are contradictory.
     let mut first_batch : String? = None
     let mut first_child_id = ""
+    let mut first_origin = ""
+    let mut first_origin_child = ""
+    let mut first_material = ""
+    let mut first_thickness = 0
+    let mut first_grain = NoGrain
+    let mut have_metadata = false
     let mut cum_area = 0L
     let mut area_overflowed = false
     let child_ids : Array[String] = []
 
     for child in children {
       child_ids.push(child.id)
+      // When the immediate parent is absent, no known parent row can explain the
+      // siblings. They are still one stock item's children, so their root/origin
+      // and material metadata must agree; differing claimed origins are a
+      // decidable contradiction even without the missing intermediate item.
+      if !by_id.contains(pid) {
+        if !have_metadata {
+          first_origin = child.origin_board_id
+          first_origin_child = child.id
+          first_material = child.material
+          first_thickness = child.thickness
+          first_grain = child.grain
+          have_metadata = true
+        } else {
+          if child.origin_board_id != first_origin {
+            issues.push(
+              make_batch_issue(
+                LineageOriginMismatch,
+                "all direct children of missing parent \{pid} share origin_board_id = \{first_origin} (from \{first_origin_child})",
+                "child \{child.id} claims origin_board_id = \{child.origin_board_id}",
+                "Direct child remnants of the same missing parent claim different origin boards.",
+                batch_id~,
+                stock_id=Some(child.id),
+                board_id=Some(first_origin),
+              ),
+            )
+          }
+          if child.material != first_material {
+            issues.push(
+              make_batch_issue(
+                MaterialMismatch,
+                first_material,
+                child.material,
+                "Direct child remnants of the same missing parent claim conflicting materials.",
+                batch_id~,
+                stock_id=Some(child.id),
+                board_id=Some(first_origin),
+              ),
+            )
+          }
+          if child.thickness != first_thickness {
+            issues.push(
+              make_batch_issue(
+                ThicknessMismatch,
+                "\{first_thickness}",
+                "\{child.thickness}",
+                "Direct child remnants of the same missing parent claim conflicting thicknesses.",
+                batch_id~,
+                stock_id=Some(child.id),
+                board_id=Some(first_origin),
+              ),
+            )
+          }
+          if child.grain != first_grain {
+            issues.push(
+              make_batch_issue(
+                IllegalGrainRotation,
+                format_grain(first_grain),
+                format_grain(child.grain),
+                "Direct child remnants of the same missing parent claim conflicting grain directions.",
+                batch_id~,
+                stock_id=Some(child.id),
+                board_id=Some(first_origin),
+              ),
+            )
+          }
+        }
+      }
       if !is_blank(child.source_batch_id) {
         match first_batch {
           None => {
@@ -877,6 +1078,66 @@ pub fn validate_inventory_integrity(
         }
         None => ()
       }
+    }
+  }
+
+  // 6. Known-root current-available-remnant bound. A missing intermediate parent
+  //    cannot be used to hide area over-allocation against a known origin board.
+  //    Only Available remnants are summed: a Consumed intermediate and its active
+  //    descendant must never both be added to the same current-live total. This
+  //    closes missing-link snapshots; when every link is known, the per-parent
+  //    direct-child bounds above already imply the same bound by induction.
+  for root_id, _ in roots_with_missing_parent {
+    match by_id.get(root_id) {
+      Some(root) =>
+        if root.kind == NewBoard {
+          let mut active_sum = 0L
+          let mut active_overflow = false
+          let active_ids : Array[String] = []
+          for item in inventory.items {
+            if item.kind == ReusableRemnant &&
+              item.status == Available &&
+              item.origin_board_id == root_id {
+              active_ids.push(item.id)
+              if !active_overflow {
+                match checked_add_i64(active_sum, stock_area(item)) {
+                  Some(next) => active_sum = next
+                  None => {
+                    active_overflow = true
+                    issues.push(
+                      make_batch_issue(
+                        ArithmeticOverflow,
+                        "current available remnant area for known origin board \{root_id} <= \{MAX_SAFE_AREA}",
+                        "overflow",
+                        "Cumulative currently available descendant remnant area overflowed safe Int64 bounds.",
+                        batch_id~,
+                        stock_id=Some(root_id),
+                        board_id=Some(root_id),
+                      ),
+                    )
+                  }
+                }
+              }
+            }
+          }
+          if !active_overflow {
+            let root_area = stock_area(root)
+            if active_sum > root_area {
+              issues.push(
+                make_batch_issue(
+                  ParentChildrenAreaExceeded,
+                  "known origin board \{root_id} current available descendant area <= \{root_area} mm^2 (only Available remnants counted; consumed intermediate stock is not double-counted)",
+                  "current available descendant area = \{active_sum} mm^2 across \{format_strings(active_ids)}",
+                  "Cumulative currently available descendant remnants exceed the known origin board area while an intermediate parent is absent.",
+                  batch_id~,
+                  stock_id=Some(root_id),
+                  board_id=Some(root_id),
+                ),
+              )
+            }
+          }
+        }
+      None => ()
     }
   }
 

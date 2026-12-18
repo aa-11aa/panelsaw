@@ -91,14 +91,17 @@ fn write_output_safe(
   input_paths : Array[String],
   force : Bool,
   content : String,
-) -> Result[Unit, String] {
+) -> Result[Int32, String] {
   match output_path {
     None => {
+      let add_newline = !content.has_suffix("\n")
+      let written_bytes = js_utf8_byte_length(content) +
+        (if add_newline { 1 } else { 0 })
       js_stdout_write(content)
-      if !content.has_suffix("\n") {
+      if add_newline {
         js_stdout_write("\n")
       }
-      Ok(())
+      Ok(written_bytes)
     }
     Some(out_p) => {
       for inp in input_paths {
@@ -113,7 +116,7 @@ fn write_output_safe(
       }
       let res = js_write_file_text(out_p, content)
       if res == "OK" {
-        Ok(())
+        Ok(js_utf8_byte_length(content))
       } else {
         Err("Failed to write output file (\{res}).")
       }
@@ -274,6 +277,50 @@ fn run_check(opts : CliOpts) -> Unit {
           for iss in @lib.validate_inventory_integrity(doc.opening_inventory) {
             issues.push(iss)
           }
+          let opening_issue_count = issues.length()
+          let working = doc.opening_inventory.clone()
+          for nb in doc.added_new_boards {
+            for iss in @lib.validate_stock_item(nb) {
+              issues.push(iss)
+            }
+            if nb.kind != @lib.NewBoard || nb.status != @lib.Available {
+              issues.push(
+                @lib.make_batch_issue(
+                  @lib.StockStateMismatch,
+                  "NewBoard with Available status",
+                  "invalid added_new_board state",
+                  "Added new board must have kind=NewBoard and status=Available.",
+                  batch_id=Some(doc.order.batch_id),
+                  stock_id=Some(nb.id),
+                ),
+              )
+            } else if working.get(nb.id) != None {
+              issues.push(
+                @lib.make_batch_issue(
+                  @lib.DuplicateStockId,
+                  "unique added new board id",
+                  nb.id,
+                  "Added new board ID duplicates an existing or previously added stock ID.",
+                  batch_id=Some(doc.order.batch_id),
+                  stock_id=Some(nb.id),
+                ),
+              )
+            } else {
+              working.items.push(nb)
+            }
+          }
+          // Added boards can make a previously legal external historical remnant
+          // conflict with its now-known origin board (e.g. root still Available).
+          // Re-check the post-admission snapshot when the opening was valid.
+          if opening_issue_count == 0 && doc.added_new_boards.length() > 0 {
+            for
+              iss in @lib.validate_inventory_integrity(
+                working,
+                batch_id=Some(doc.order.batch_id),
+              ) {
+              issues.push(iss)
+            }
+          }
           for iss in @lib.validate_batch_order(doc.order) {
             issues.push(iss)
           }
@@ -351,14 +398,15 @@ fn run_plan_json(v : @protocol.JsonVal, compact : Bool) -> String {
 }
 
 ///|
-fn warn_if_plan_exceeds_read_limit(content : String, compact : Bool) -> Unit {
-  let chars = content.length()
-  let bytes = js_utf8_byte_length(content)
-  if chars > PLAN_READ_LIMIT || bytes > PLAN_READ_LIMIT {
+fn warn_if_plan_exceeds_read_limit(
+  written_bytes : Int32,
+  compact : Bool,
+) -> Unit {
+  if written_bytes > PLAN_READ_LIMIT {
     let detail = if compact {
-      "compact plan output is \{chars} chars / \{bytes} UTF-8 bytes and still exceeds the 4,194,304-byte CLI --plan read limit; the plan was written without truncation but cannot be re-read by this CLI"
+      "compact plan output is \{written_bytes} UTF-8 bytes and still exceeds the 4,194,304-byte CLI --plan read limit; the plan was written without truncation but cannot be re-read by this CLI"
     } else {
-      "plan output is \{chars} chars / \{bytes} UTF-8 bytes and exceeds the 4,194,304-byte CLI --plan read limit; the plan was written but cannot be re-read by this CLI; use --compact to reduce formatting whitespace"
+      "plan output is \{written_bytes} UTF-8 bytes and exceeds the 4,194,304-byte CLI --plan read limit; the plan was written but cannot be re-read by this CLI; use --compact to reduce formatting whitespace"
     }
     js_stderr_write("warning: \{detail}.\n")
   }
@@ -409,8 +457,8 @@ fn run_plan(opts : CliOpts) -> Unit {
               opts.force,
               out_json,
             ) {
-            Ok(_) => {
-              warn_if_plan_exceeds_read_limit(out_json, opts.compact)
+            Ok(written_bytes) => {
+              warn_if_plan_exceeds_read_limit(written_bytes, opts.compact)
               let code = if plan.status == Complete && val.is_valid {
                 0
               } else {
@@ -455,8 +503,8 @@ fn run_plan(opts : CliOpts) -> Unit {
               opts.force,
               out_json,
             ) {
-            Ok(_) => {
-              warn_if_plan_exceeds_read_limit(out_json, opts.compact)
+            Ok(written_bytes) => {
+              warn_if_plan_exceeds_read_limit(written_bytes, opts.compact)
               let code = if plan.status == Complete && val.is_valid {
                 0
               } else {

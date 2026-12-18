@@ -1142,6 +1142,14 @@ pub fn validate_multi_batch_sequence(
   initial_inventory : Inventory,
   batches : Array[BatchRecord],
 ) -> BatchValidationResult {
+  // Validate the opening snapshot even when there are zero batches. Without
+  // this guard, an empty sequence skips validate_batch_transition entirely and
+  // accepts duplicate/inconsistent initial inventory.
+  let initial_integrity = validate_inventory_integrity(initial_inventory)
+  if initial_integrity.length() > 0 {
+    return fail_batch_validation(initial_integrity)
+  }
+
   let init_area = match initial_inventory.available_area() {
     Some(a) => a
     None =>

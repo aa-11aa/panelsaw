@@ -192,6 +192,28 @@ priv struct CandidateEvaluation {
 }
 
 ///|
+/// Preserve the historical generated remnant ID when it is free; otherwise
+/// deterministically allocate a unique suffixed ID from the shared stock-ID
+/// namespace. The used map contains historical/opening, added, previously
+/// recovered and already-allocated IDs for this batch.
+fn allocate_unique_stock_id(base : String, used : Map[String, Bool]) -> String {
+  if !used.contains(base) {
+    used[base] = true
+    return base
+  }
+  let mut serial = 1
+  while true {
+    let candidate = "\{base}-\{serial}"
+    if !used.contains(candidate) {
+      used[candidate] = true
+      return candidate
+    }
+    serial = serial + 1
+  }
+  base
+}
+
+///|
 /// Evaluate cutting a single stock item against the currently remaining order parts.
 /// Returns None if no compatible part can be cut from this stock item.
 fn evaluate_stock_candidate(
@@ -554,6 +576,10 @@ pub fn plan_batch_with_additions(
 
   let mut remaining = order.parts.copy()
   let assignments : Array[BoardAssignment] = []
+  let used_stock_ids : Map[String, Bool] = Map([])
+  for item in working.items {
+    used_stock_ids[item.id] = true
+  }
 
   let mut consumed_new_area = 0L
   let mut consumed_rem_area = 0L
@@ -621,6 +647,20 @@ pub fn plan_batch_with_additions(
     match chosen {
       None => break
       Some(ev) => {
+        // Recovered IDs are generated from batch/stock/node. Preserve that exact
+        // historical naming when free; if any historical, added, earlier-recovered
+        // or already-allocated stock ID occupies it, allocate a deterministic
+        // suffix instead. This runs only for the chosen candidate, so discarded
+        // candidate evaluations do not reserve names.
+        let normalized_recovered : Array[StockItem] = []
+        for rem in ev.assignment.recovered_remnants {
+          let unique_id = allocate_unique_stock_id(rem.id, used_stock_ids)
+          normalized_recovered.push({ ..rem, id: unique_id, })
+        }
+        let normalized_assignment : BoardAssignment = {
+          ..ev.assignment,
+          recovered_remnants: normalized_recovered,
+        }
         // Update working snapshot: mark chosen stock as Consumed, add recovered remnants as Available.
         let s_area = stock_area(ev.stock)
         for i = 0; i < working.items.length(); i = i + 1 {
@@ -660,7 +700,7 @@ pub fn plan_batch_with_additions(
           }
         }
 
-        for rem in ev.assignment.recovered_remnants {
+        for rem in normalized_assignment.recovered_remnants {
           let r_area = stock_area(rem)
           working.items.push(rem)
           let node_id = match rem.source_node_id {
@@ -742,7 +782,7 @@ pub fn plan_batch_with_additions(
         }
         total_cuts = total_cuts + ev.assignment.cut_plan.stats.cut_count
         delivered_cnt = delivered_cnt + ev.assignment.assigned_part_ids.length()
-        assignments.push(ev.assignment)
+        assignments.push(normalized_assignment)
 
         // Remove placed parts from remaining list.
         let placed_set : Map[String, Bool] = Map([])
