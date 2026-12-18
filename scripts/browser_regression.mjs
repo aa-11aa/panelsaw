@@ -184,10 +184,16 @@ try {
     width: 1366, height: 768, deviceScaleFactor: 1, mobile: false,
   });
 
-  // Wait for Wasm engine ready
-  for (let i = 0; i < 60; i += 1) {
-    const txt = await cdp.evalExpr(`document.getElementById("engine-badge")?.textContent || ""`);
-    if (txt.includes("Wasm 就绪")) break;
+  // Wait for Wasm engine ready and for the initial example/replay bootstrap to
+  // publish the debug handle. The badge alone is set before examples load, so
+  // waiting only for it races the first assertion on a cold/slow browser.
+  for (let i = 0; i < 120; i += 1) {
+    const ready = await cdp.evalExpr(`({
+      badge: document.getElementById("engine-badge")?.textContent || "",
+      backend: window.__PANELSAW_DEBUG__?.backend || "",
+      calls: window.__PANELSAW_DEBUG__?.callCount ?? 0
+    })`);
+    if (ready.badge.includes("Wasm 就绪") && ready.backend && ready.calls >= 1) break;
     await new Promise((r) => setTimeout(r, 150));
   }
 
