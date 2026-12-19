@@ -29,11 +29,11 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (historical `0.1.0`)
+### Option A: Versioned Module Dependency (candidate `0.1.1`)
 
-`0.1.1` is not published yet, so this versioned dependency example retains the historical `0.1.0`; switch to `@0.1.1` only after publication. Add `"aa-11aa/panelsaw@0.1.0"` to your `moon.mod`:
+`0.1.1` is not published yet. This example targets the `0.1.1` candidate after publication; for the currently installed historical version use `import { "aa-11aa/panelsaw@0.1.0" }`. Add `"aa-11aa/panelsaw@0.1.1"` to your `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.0" }
+import { "aa-11aa/panelsaw@0.1.1" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive

@@ -25,7 +25,7 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 - JSON Protocol v1 and the public library interface remain compatible; no core planning heuristic, cut-stage rule or scoring rule was changed for this release.
 - `--version` reports `panelsaw 0.1.1 (protocol v1)`. The obsolete development-stage marker is removed.
-- Versioned module-dependency examples in the READMEs retain 0.1.0 as the historical example until 0.1.1 is actually published; local source/unpacked-archive examples use the 0.1.1 candidate.
+- Versioned module-dependency examples target the 0.1.1 candidate and explicitly note that it is not yet published; 0.1.0 remains documented as the historical version. Local source/unpacked-archive examples use the 0.1.1 candidate.
 
 ### Scope boundaries (unchanged)
 
