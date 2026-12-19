@@ -233,6 +233,39 @@ try {
     assert.ok(r.stdout.includes("P\uFFFD"));
   });
 
+  check("cross-batch check validates declarations without predicting future cuts", () => {
+    const file = path.join(tmpDir, "cross_additions.json");
+    const board = (id) => ({ ...baseOrderObj.initial_inventory[0], id, origin_board_id: id });
+    const verify = (first, second, code, batch = "ORDER-B", opening = baseOrderObj.initial_inventory) => {
+      const doc = structuredClone(baseOrderObj);
+      doc.initial_inventory = opening;
+      doc.batches[0].added_new_boards = first;
+      doc.batches[1].added_new_boards = second;
+      // The first order cannot be filled. Static checks still apply to the second.
+      doc.batches[0].order.parts[0].width = 5000;
+      fs.writeFileSync(file, JSON.stringify(doc));
+      const r = runCli(["check", "--input", file]);
+      assert.equal(r.status, code ? 2 : 0, r.stderr || r.stdout);
+      const report = JSON.parse(r.stdout);
+      assert.equal(report.is_valid, !code);
+      if (code) assert.ok(report.result.issues.some(
+        (i) => i.code === code && (batch === null || i.batch_id === batch)), r.stdout);
+    };
+    const x = board("X");
+    verify([x], [board("Y")], null);
+    verify([], [{ ...x, width: 0 }], "InvalidStockItem");
+    verify([], [{ ...x, status: "consumed" }], "StockStateMismatch");
+    verify([], [{ ...x, origin_board_id: "OTHER" }], "LineageOriginMismatch");
+    verify([], [board("B1")], "DuplicateStockId");
+    verify([], [x, x], "DuplicateStockId");
+    verify([x], [x], "DuplicateStockId");
+    const rem = { ...board("R"), kind: "reusable_remnant", parent_stock_id: "X",
+      origin_board_id: "X", source_node_id: 2, is_trimmed: true };
+    verify([], [rem], "StockStateMismatch");
+    verify([], [], null, null, [rem]);
+    verify([], [x], "ParentStillAvailable", null, [rem]);
+  });
+
   // === 4. True cross-batch 3-strategy compare ===
   check("compare on cross_batch_order computes exact cross-batch utilization without double-counting internal remnants", () => {
     const r = runCli(["compare", "--input", "examples/case_e_cross_batch_compare.json"]);

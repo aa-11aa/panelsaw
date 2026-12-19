@@ -3,6 +3,9 @@
 // failure isolation, stale-cache prevention, and full engine-output equivalence.
 // It does not modify the engine or any core planning/validation logic.
 import assert from "node:assert/strict";
+import { checkCompareSources } from "./browser_compare_source_checks.mjs";
+import { checkPartIds } from "./browser_part_id_checks.mjs";
+import { checkAbortViews } from "./browser_abort_checks.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -33,11 +36,13 @@ function findBrowser() {
   throw new Error("No Chromium/Edge/Chrome executable found. Set PANELSAW_BROWSER=/path/to/browser.");
 }
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".wasm": "application/wasm", ".svg": "image/svg+xml; charset=utf-8" };
+const mount = "/panelsaw/";
 function startServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      if (!urlPath.startsWith(mount)) { res.writeHead(404); res.end(); return; }
+      const rel = urlPath.slice(mount.length) || "index.html";
       const full = path.resolve(distDir, rel);
       if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) { res.writeHead(404); res.end("Not Found"); return; }
       res.writeHead(200, { "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream" });
@@ -64,14 +69,14 @@ const browserBin = findBrowser();
 const { server, port } = await startServer();
 const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "panelsaw-import-regression-"));
 const debugPort = 9222 + Math.floor(Math.random() * 500);
-const proc = spawn(browserBin, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${userDataDir}`, "--window-size=1366,900", "about:blank"], { stdio: "ignore" });
+const proc = spawn(browserBin, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${userDataDir}`, "--window-size=1366,900", "about:blank"], { stdio: "ignore" });
 let cdp;
 let passed = 0;
 const records = [];
 function check(name, fn) {
   return Promise.resolve().then(fn).then((rec) => { passed += 1; console.log(`BROWSER_IMPORT_PASS [${passed}] ${name}`); if (rec) records.push({ name, ...rec }); });
 }
-const baseUrl = `http://127.0.0.1:${port}/`;
+const baseUrl = `http://127.0.0.1:${port}${mount}`;
 async function fresh() {
   await cdp.send("Page.navigate", { url: `${baseUrl}?t=${Date.now()}-${Math.random()}` });
   for (let i = 0; i < 200; i += 1) {
@@ -80,7 +85,7 @@ async function fresh() {
     await sleep(100);
   }
   await cdp.ev(`(async () => {
-    const { PanelSawWasmEngine } = await import("/engine.js");
+    const { PanelSawWasmEngine } = await import("./engine.js");
     window.__importTestCalls = [];
     if (!window.__importTestWrapped) {
       const orig = PanelSawWasmEngine.prototype.callJson;
@@ -325,6 +330,15 @@ try {
     assert.notEqual(h2.sha256, h1.sha256, "plan output did not change after parameter edit");
     return { calls: [1], changed_sha256: [h1.sha256, h2.sha256] };
   });
+
+  await check("abort, recovery, replay and downloads stay synchronized", () =>
+    checkAbortViews({ cdp, click, fresh, uploadText, examples, userDataDir, sleep }));
+
+  await check("part IDs survive form edits and downloads without silent renaming", () =>
+    checkPartIds({ cdp, click, fresh, uploadText, examples, userDataDir, sleep }));
+
+  await check("imported comparisons and built-in examples keep independent orders", () =>
+    checkCompareSources({ cdp, click, fresh, uploadText, examples, userDataDir, sleep }));
 
   if (cdp.exceptions.length || cdp.consoleErrors.length) {
     throw new Error(`Uncaught exceptions=${cdp.exceptions.length} consoleErrors=${cdp.consoleErrors.join("; ")}`);

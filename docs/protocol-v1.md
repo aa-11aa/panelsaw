@@ -34,7 +34,11 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
   - `MAX_JSON_ARRAY_LEN = 20_000` → `ArrayTooLarge`
   - `MAX_JSON_OBJECT_FIELDS = 20_000` → `ObjectTooLarge`
 - **Duplicate JSON object keys**: Strictly rejected at any nesting depth with `DuplicateJsonKey` and exact JSONPath (e.g. `$.board.width`).
-- **Unknown fields**: Strictly rejected on all schema objects with `UnknownField` so field typos are never silently ignored.
+- **Unknown fields**: Decoded schema objects reject unrecognized keys with `UnknownField`. The sole exception described here is an optional top-level `validation` member when reading an existing plan or ledger. Its value is an advisory summary and is ignored in these entry points:
+  - `single_board_plan` — CLI `validate`, `svg`, `replay`, and the Wasm external single-board validation entry point.
+  - `multi_board_plan` — CLI `validate`, `svg`, and `replay`.
+  - `cross_batch_ledger` — CLI `batch --plan`, with or without `--input`.
+  - These decoders accept any JSON value for the optional summary, including an object with unrecognized keys. Strict JSON syntax, duplicate-key checks, and parser limits still apply throughout the document. All other decoded schema fields retain their existing checks. Independent validation and replay use the actual order, cuts, inventory and ledger data as applicable. The accompanying summary carries no validation authority.
 - **Identifiers**: Unicode `White_Space`-only strings (including ASCII space, `U+00A0`, `U+3000`) are rejected by engine validators; valid Chinese, English, special characters, and internal spaces are preserved verbatim without trimming.
 - **Validation Conclusion & Authority Scope**:
   - `validation_report.conclusion_scope` explicitly distinguishes `"plan_valid"` from `"plan_unexecutable_order_feasibility_unproven"`, ensuring an unexecutable plan is never mislabeled as proving the entire order infeasible.
@@ -55,6 +59,8 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
 | `trim_left/right/top/bottom` | `Int32 >= 0` | `0` |
 | `remnant_trim.mode` | `"no_retrim"`, `"explicit_retrim"` | `"no_retrim"` |
 | `recovery.allow_swap_dimensions` | `true`, `false` | `false` |
+
+The strategy fields declared in plans and ledger records identify the claimed planning strategy. Independent validation checks the applicable order constraints, cut executability and inventory consistency. It does not establish that the claimed heuristic generated the plan.
 
 ## 5. Quantitative Metrics Definitions (`strategy_comparison`)
 

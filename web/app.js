@@ -179,10 +179,11 @@ const state = {
   selectedStockId: null,
 
   // Mode 3 (Case C / E) state
-  compareDataset: "case_e", // "case_e" | "case_c"
+  compareDataset: "case_e", // "case_e" | "case_c" | "imported"
   compareCutStrategy: "vertical-first",
   compareOrderE: null,
   compareOrderC: null,
+  compareImportedOrder: null,
   compareResult: null,
   pendingCompareResult: null,
   pendingCompareStrategy: null,
@@ -306,6 +307,7 @@ function renderCanvas() {
   if (!rep || !rep.board) {
     const t = svgEl("text", { x: 450, y: 270, "text-anchor": "middle", fill: "#64748b", "font-size": 14 }, "当前无可视化板材（请检查输入或库存状态）");
     svg.appendChild(t);
+    renderReplayStatus(null, null);
     return;
   }
 
@@ -369,7 +371,7 @@ function renderCanvas() {
     let label = `N${p.node_id}`;
     if (p.role === "finished_part") {
       fill = "#dbeafe"; stroke = "#1d4ed8";
-      label = `${p.part_id}${p.rotated ? " [R]" : ""}`;
+      label = `${displayPartId(p.part_id)}${p.rotated ? " [R]" : ""}`;
     } else if (p.role === "reusable_remnant") {
       fill = "#dcfce7"; stroke = "#15803d";
       label = `余料 ${p.remnant_id || `N${p.node_id}`}`;
@@ -484,12 +486,22 @@ function renderCanvas() {
     "text-anchor": "middle", "font-size": 12, "font-weight": "600", fill: "#334155",
   }, `原板 ${rep.board.width} × ${rep.board.height} mm | 锯缝 ${rep.rules.kerf} mm | 上限 ${rep.rules.max_stages}-stage`));
 
-  // Update timeline indicator
-  const totalSteps = (rep.steps || []).length;
+  renderReplayStatus(rep, frame);
+}
+
+// The report can contain failed strategies even when this batch has no board.
+function renderReplayStatus(rep, frame) {
+  const totalSteps = rep?.steps?.length || 0;
+  const step = frame?.step ?? 0;
+  for (const control of document.querySelectorAll("#replay-bar button, #play-speed, #step-slider")) {
+    control.disabled = totalSteps === 0;
+  }
   dom.stepSlider.max = String(totalSteps);
-  dom.stepSlider.value = String(frame.step);
-  dom.stepIndicator.textContent = `Step ${frame.step} / ${totalSteps}`;
-  if (frame.currentCut) {
+  dom.stepSlider.value = String(step);
+  dom.stepIndicator.textContent = `Step ${step} / ${totalSteps}`;
+  if (!rep) {
+    dom.stepSummary.textContent = "当前无可回放板材";
+  } else if (frame.currentCut) {
     const c = frame.currentCut;
     const dirZh = c.direction === "vertical" ? "纵切 (V)" : "横切 (H)";
     dom.stepSummary.textContent = `第 ${c.step} 刀 | Stage ${c.stage} ${dirZh} | 父板 N${c.parent_id} 位置 ${c.position}mm → 子板 N${c.first_child_id}, N${c.second_child_id} | 本刀锯缝 ${c.step_kerf_loss} mm²`;
@@ -506,14 +518,16 @@ function setActiveReplay(replayBody, boardList = [], boardIdx = 0, svgText = "",
   state.activeReplayBody = replayBody;
   state.activeBoardList = boardList;
   state.activeBoardIdx = boardIdx;
-  state.activeSvgText = svgText || "";
+  state.activeSvgText = replayBody?.board ? svgText : "";
   state.activeJsonResult = jsonResult;
+  document.getElementById("btn-download-svg").disabled = !state.activeSvgText;
+  document.getElementById("btn-download-json").disabled = !jsonResult;
   const total = replayBody && replayBody.steps ? replayBody.steps.length : 0;
   state.currentStep = jumpToEnd ? total : 0;
 
+  dom.boardSelector.replaceChildren();
   if (boardList.length > 1) {
     dom.boardSelectorWrap.classList.remove("hidden");
-    dom.boardSelector.replaceChildren();
     boardList.forEach((b, idx) => {
       const opt = document.createElement("option");
       opt.value = String(idx);
@@ -579,7 +593,7 @@ function renderDockTable() {
     const rows = frame.panels.map((p) => `<tr>
       <td class="mono">N${p.node_id}</td>
       <td>${escHtml(roleLabel(p.role))}</td>
-      <td class="mono">${escHtml(p.part_id || p.remnant_id || "—")}</td>
+      <td class="mono">${escHtml(p.part_id ? displayPartId(p.part_id) : p.remnant_id || "—")}</td>
       <td class="mono">${p.rect.width} × ${p.rect.height} mm</td>
       <td class="mono">(${p.rect.x}, ${p.rect.y})</td>
       <td class="mono">${p.area} mm²</td>
@@ -664,13 +678,26 @@ function renderExtraDock() {
 // =========================================================================
 // MODE 1: Single-Board Step-by-Step Replay & Live Editor (Case A)
 // =========================================================================
+// Single-line inputs strip CR/LF and HTML replaces NUL. Escape the backslash
+// itself so a literal backslash followed by n stays distinct from a newline.
+const idEscapes = { "\\": "\\", "\n": "n", "\r": "r", "\t": "t", "\0": "0" };
+const idChars = Object.fromEntries(Object.entries(idEscapes).map(([ch, code]) => [code, ch]));
+
+function displayPartId(id) {
+  return id.replace(/[\\\n\r\t\0]/g, ch => "\\" + idEscapes[ch]);
+}
+
+function readPartId(text) {
+  return text.replace(/\\([\\nrt0])/g, (_, code) => idChars[code]);
+}
+
 function renderSingleModeLeft() {
   const o = state.singleOrder;
   const r = o.rules;
   dom.leftTitle.textContent = "单板分级工艺与需求编辑 (Case A)";
   const partRows = o.parts.map((p, idx) => `
     <div class="part-row" data-pidx="${idx}">
-      <input type="text" data-pf="id" value="${escHtml(p.id)}" aria-label="板件ID" />
+      <input type="text" data-pf="id" value="${escHtml(displayPartId(p.id))}" aria-label="板件ID" aria-describedby="part-id-help" />
       <input type="text" inputmode="numeric" data-pf="width" value="${escHtml(p.width)}" aria-label="宽" />
       <input type="text" inputmode="numeric" data-pf="height" value="${escHtml(p.height)}" aria-label="高" />
       <label title="允许旋转90°" style="font-size:11px;display:flex;align-items:center;gap:2px;">
@@ -721,6 +748,7 @@ function renderSingleModeLeft() {
         <h3 style="margin:0;">需求板件 (ID / 宽 / 高 / 旋转)</h3>
         <button class="btn btn-sm" id="btn-add-part">+ 新增板件</button>
       </div>
+      <p class="muted" id="part-id-help">ID 中用 <code>\\n</code> 表示换行，<code>\\r</code> 表示回车，<code>\\t</code> 表示制表符，<code>\\0</code> 表示空字符。输入反斜线请写 <code>\\\\</code>。</p>
       ${partRows}
       <button class="btn btn-primary" id="btn-run-single" style="width:100%;margin-top:8px;">调用 MoonBit 引擎重新规划</button>
     </div>
@@ -741,7 +769,11 @@ function renderSingleModeLeft() {
   dom.leftBody.querySelector("#btn-add-part").addEventListener("click", () => {
     const err = readSingleFormIntoState();
     if (err) { rejectInvalidFormInput(err); return; }
-    state.singleOrder.parts.push({ id: `P${state.singleOrder.parts.length + 1}`, width: 200, height: 200, allow_rotate: false });
+    const parts = state.singleOrder.parts;
+    const used = new Set(parts.map(p => p.id));
+    let next = parts.length + 1;
+    while (used.has(`P${next}`)) next++;
+    parts.push({ id: `P${next}`, width: 200, height: 200, allow_rotate: false });
     renderSingleModeLeft();
     runSinglePlan();
   });
@@ -794,7 +826,7 @@ function readSingleFormIntoState() {
   const nextParts = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
-    const id = row.querySelector('[data-pf="id"]').value;
+    const id = readPartId(row.querySelector('[data-pf="id"]').value);
     const pw = parseStrictInt32(row.querySelector('[data-pf="width"]').value, `板件 #${i + 1} 宽度`, 1, MAX_DIMENSION);
     if (!pw.ok) return pw.error;
     const ph = parseStrictInt32(row.querySelector('[data-pf="height"]').value, `板件 #${i + 1} 高度`, 1, MAX_DIMENSION);
@@ -846,22 +878,23 @@ function runSinglePlan() {
   dom.canvasTitle.textContent = `单板逐刀回放 (${state.singleOrder.rules.max_stages}-stage · ${state.singleCutStrategy})`;
   dom.canvasSubtitle.textContent = `状态: ${p.status} | 已交付 ${st.placed_part_count}/${state.singleOrder.parts.length} 件 | 刀次 ${st.cut_count}`;
 
+  const unplaced = (p.unplaced_part_ids || []).map(displayPartId).join(", ");
   if (v.is_valid && p.status === "complete") {
     setValidBadge("ok", "独立校验 PASS · 误差 0 mm²");
     showCanvasAlert("", "");
   } else if (v.is_valid && p.status === "partial") {
     setValidBadge("warn", "部分交付 (Partial)");
-    showCanvasAlert("warn", `当前 ${state.singleOrder.rules.max_stages}-stage 策略仅完成部分交付：未完成板件 [${(p.unplaced_part_ids || []).join(", ")}]。注意：这表示当前启发式/阶段限制下未全部放下，不等同于订单数学无解。`);
+    showCanvasAlert("warn", `当前 ${state.singleOrder.rules.max_stages}-stage 策略仅完成部分交付：未完成板件 [${unplaced}]。注意：这表示当前启发式/阶段限制下未全部放下，不等同于订单数学无解。`);
   } else if (p.status === "no_plan_found") {
     setValidBadge("warn", "当前策略未找到方案");
-    showCanvasAlert("warn", `当前策略未找到可行方案，未完成板件 [${(p.unplaced_part_ids || []).join(", ")}]。`);
+    showCanvasAlert("warn", `当前策略未找到可行方案，未完成板件 [${unplaced}]。`);
   } else {
     setValidBadge("err", "校验失败");
     const first = v.result.issues[0];
     showCanvasAlert("err", first ? `校验失败 [${first.code}]: ${first.message}` : "校验失败");
   }
 
-  const unplacedText = (p.unplaced_part_ids || []).length > 0 ? p.unplaced_part_ids.join(", ") : "无";
+  const unplacedText = unplaced || "无";
   const utilPct = BigInt(st.board_area) > 0n
     ? `${(Number((BigInt(st.parts_area) * 10000n) / BigInt(st.board_area)) / 100).toFixed(2)}%`
     : "N/A";
@@ -958,14 +991,23 @@ function buildRemnantLineageList() {
   }).join("");
 }
 
+function showBatchError(title, res) {
+  setValidBadge("err", title);
+  showCanvasAlert("err", res.error_message);
+  dom.canvasTitle.textContent = title;
+  dom.canvasSubtitle.textContent = "";
+  dom.rightBody.textContent = res.error_message;
+  setActiveReplay(null, [], 0, "", res);
+}
+
 function runRemnantMode() {
   if (!state.engine) return;
   showGlobalError("");
   const res = state.engine.execCrossBatch(state.remnantOrder, "remnant-first");
   state.remnantResult = res;
   if (!res.ok) {
-    setValidBadge("err", "跨批次输入错误");
-    showCanvasAlert("err", res.error_message);
+    renderRemnantModeLeft();
+    showBatchError("跨批次输入错误", res);
     return;
   }
   const batches = res.execution.ledger.batches || [];
@@ -1172,9 +1214,15 @@ function syncRemnantCanvas() {
 // =========================================================================
 // MODE 3: Three-Strategy Quantitative Comparison (Case C & Case E + Early Abort)
 // =========================================================================
+function currentCompareOrder() {
+  if (state.compareDataset === "imported") return state.compareImportedOrder;
+  return state.compareDataset === "case_e" ? state.compareOrderE : state.compareOrderC;
+}
+
 function renderCompareModeLeft() {
   dom.leftTitle.textContent = "三策略量化对比 (Case C / E)";
   const isE = state.compareDataset === "case_e";
+  const imported = state.compareDataset === "imported";
   const firstBatchPart = state.compareOrderE?.batches?.[0]?.order?.parts?.[0];
   const p1w = firstBatchPart ? firstBatchPart.width : 600;
 
@@ -1182,9 +1230,11 @@ function renderCompareModeLeft() {
     <div class="form-section">
       <h3>选择对比案例</h3>
       <div class="btn-row">
-        <button class="btn btn-sm ${isE ? "btn-primary" : ""}" id="btn-ds-e">Case E (跨批次 2 批)</button>
-        <button class="btn btn-sm ${!isE ? "btn-primary" : ""}" id="btn-ds-c">Case C (单批多板)</button>
+        <button class="btn btn-sm ${isE ? "btn-primary" : ""}" id="btn-ds-e">内置 Case E (跨批次 2 批)</button>
+        <button class="btn btn-sm ${state.compareDataset === "case_c" ? "btn-primary" : ""}" id="btn-ds-c">内置 Case C (单批多板)</button>
+        ${state.compareImportedOrder ? `<button class="btn btn-sm ${imported ? "btn-primary" : ""}" id="btn-ds-imported">已导入订单</button>` : ""}
       </div>
+      ${imported ? `<p class="muted">当前为导入订单（${state.compareImportedOrder.kind === "cross_batch_order" ? `跨批次 ${state.compareImportedOrder.batches.length} 批` : "单批多板"}）。</p>` : ""}
     </div>
     <div class="form-section">
       <h3>切割方向</h3>
@@ -1226,6 +1276,11 @@ function renderCompareModeLeft() {
     renderCompareModeLeft();
     runCompareMode();
   });
+  dom.leftBody.querySelector("#btn-ds-imported")?.addEventListener("click", () => {
+    state.compareDataset = "imported";
+    renderCompareModeLeft();
+    runCompareMode();
+  });
   dom.leftBody.querySelector("#cmp-cut-strat").addEventListener("change", (e) => {
     state.compareCutStrategy = e.target.value;
     runCompareMode();
@@ -1255,20 +1310,19 @@ function runCompareMode() {
   showGlobalError("");
   const hasPending = state.pendingCompareResult
     && state.pendingCompareOrder
-      === (state.compareDataset === "case_e" ? state.compareOrderE : state.compareOrderC)
+      === currentCompareOrder()
     && state.pendingCompareDataset === state.compareDataset
     && state.pendingCompareStrategy === state.compareCutStrategy;
   const pendingResult = hasPending ? state.pendingCompareResult : null;
   clearPendingImportResults();
   const res = hasPending
     ? pendingResult
-    : (state.compareDataset === "case_e"
-      ? state.engine.compareCrossBatch(state.compareOrderE, state.compareCutStrategy)
-      : state.engine.compareMulti(state.compareOrderC, state.compareCutStrategy));
+    : (currentCompareOrder().kind === "cross_batch_order"
+      ? state.engine.compareCrossBatch(currentCompareOrder(), state.compareCutStrategy)
+      : state.engine.compareMulti(currentCompareOrder(), state.compareCutStrategy));
   state.compareResult = res;
   if (!res.ok) {
-    setValidBadge("err", "比较输入错误");
-    showCanvasAlert("err", res.error_message);
+    showBatchError("比较输入错误", res);
     return;
   }
   state.dockTab = "extra";
@@ -1565,10 +1619,12 @@ function wireStaticEvents() {
     const idx = Number(e.target.value);
     const b = state.activeBoardList[idx];
     if (b) {
+      stopPlayback();
       state.activeBoardIdx = idx;
       state.activeReplayBody = b;
       state.currentStep = (b.steps || []).length;
       renderCanvas();
+      updateDebugHandle();
     }
   });
 
@@ -1596,6 +1652,9 @@ function wireStaticEvents() {
     state.selectedStockId = null;
     state.compareOrderE = structuredClone(state.examples.caseE);
     state.compareOrderC = structuredClone(state.examples.caseC);
+    if (state.compareDataset === "imported") {
+      state.compareDataset = state.compareImportedOrder.kind === "cross_batch_order" ? "case_e" : "case_c";
+    }
     state.compareCutStrategy = "vertical-first";
     state.conflictKind = "cut";
     switchMode(state.mode);
@@ -1680,10 +1739,10 @@ function importOrderJsonText(rawText) {
     showGlobalError("");
     state.pendingCompareResult = probe;
     state.pendingCompareStrategy = state.compareCutStrategy;
-    state.pendingCompareDataset = "case_c";
+    state.pendingCompareDataset = "imported";
     state.pendingCompareOrder = obj;
-    state.compareOrderC = obj;
-    state.compareDataset = "case_c";
+    state.compareImportedOrder = obj;
+    state.compareDataset = "imported";
     switchMode("compare");
     return { ok: true, kind: "multi_board_order" };
   }
@@ -1711,10 +1770,10 @@ function importOrderJsonText(rawText) {
     showGlobalError("");
     state.pendingCompareResult = probe;
     state.pendingCompareStrategy = state.compareCutStrategy;
-    state.pendingCompareDataset = "case_e";
+    state.pendingCompareDataset = "imported";
     state.pendingCompareOrder = obj;
-    state.compareOrderE = obj;
-    state.compareDataset = "case_e";
+    state.compareImportedOrder = obj;
+    state.compareDataset = "imported";
     switchMode("compare");
     return { ok: true, kind: "cross_batch_order" };
   }

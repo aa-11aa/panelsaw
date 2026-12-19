@@ -3259,19 +3259,6 @@ pub fn compare_cross_batch_strategies(
     BestFit,
   ]
 
-  // Build authoritative set of external stock IDs (initial available + all batch added new boards)
-  let external_ids : Map[String, Int64] = Map([])
-  for item in doc.initial_inventory.items {
-    if item.status == Available {
-      external_ids[item.id] = @panelsaw.stock_area(item)
-    }
-  }
-  for b in doc.batches {
-    for nb in b.added_new_boards {
-      external_ids[nb.id] = @panelsaw.stock_area(nb)
-    }
-  }
-
   let unsorted : Array[CrossBatchStrategyRow] = []
   let scores : Array[@panelsaw.BusinessScore] = []
 
@@ -3293,7 +3280,14 @@ pub fn compare_cross_batch_strategies(
     let mut tot_scrap = 0L
     let mut tot_cuts = 0
     let mut ext_input_area = 0L
-    let consumed_ext_seen : Map[String, Bool] = Map([])
+    // New boards are counted on consumption. Only remnants present at
+    // the start of this window can contribute additional external area.
+    let opening_remnants : Map[String, Int64] = Map([])
+    for item in doc.initial_inventory.items {
+      if item.kind == ReusableRemnant && item.status == Available {
+        opening_remnants[item.id] = @panelsaw.stock_area(item)
+      }
+    }
     let mut aborted = false
     let mut failed_batch_id : String? = None
     let skipped_batch_ids : Array[String] = []
@@ -3320,17 +3314,6 @@ pub fn compare_cross_batch_strategies(
       tot_trim = tot_trim + st.trim_loss
       tot_scrap = tot_scrap + st.scrap_area
       tot_cuts = tot_cuts + st.total_cuts
-
-      for asgn in plan.assignments {
-        match external_ids.get(asgn.stock_id) {
-          Some(area) =>
-            if !consumed_ext_seen.contains(asgn.stock_id) {
-              consumed_ext_seen[asgn.stock_id] = true
-              ext_input_area = ext_input_area + area
-            }
-          None => ()
-        }
-      }
 
       let batch_proc = st.consumed_new_board_area + st.consumed_remnant_area
       step_metrics.push({
@@ -3360,6 +3343,15 @@ pub fn compare_cross_batch_strategies(
         plan,
         closing,
       )
+      if commit_res.is_valid {
+        ext_input_area = ext_input_area + st.consumed_new_board_area
+        for asgn in plan.assignments {
+          if opening_remnants.get(asgn.stock_id) is Some(area) {
+            ext_input_area = ext_input_area + area
+            opening_remnants.remove(asgn.stock_id)
+          }
+        }
+      }
       recs.push({
         added_new_boards: b.added_new_boards,
         order: b.order,

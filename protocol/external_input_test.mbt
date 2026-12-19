@@ -1,0 +1,121 @@
+///|
+fn input_step(
+  id : String,
+  width : Int32,
+  boards : Array[@panelsaw.StockItem],
+) -> @protocol.CrossBatchInputItem {
+  {
+    added_new_boards: boards,
+    order: {
+      batch_id: id,
+      parts: [
+        {
+          part: { id, width, height: 500, allow_rotate: false, },
+          material: "OAK",
+          thickness: 18,
+          grain: NoGrain,
+        },
+      ],
+      rules: @panelsaw.CutRules::simple(3, 2),
+      remnant_trim: NoRetrim,
+      recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+    },
+  }
+}
+
+///|
+test "rejected duplicate cannot change external area of earlier additions" {
+  for used in [true, false] {
+    for duplicate in [true, false] {
+      let opening = @panelsaw.Inventory::new()
+      if !used {
+        opening.items.push(
+          @panelsaw.StockItem::new_board("B", 600, 500, "OAK", 18),
+        )
+      }
+      let x = @panelsaw.StockItem::new_board(
+        "X",
+        if used {
+          600
+        } else {
+          400
+        },
+        500,
+        "OAK",
+        18,
+      )
+      let y = @panelsaw.StockItem::new_board(
+        if duplicate {
+          "X"
+        } else {
+          "Y"
+        },
+        900,
+        500,
+        "OAK",
+        18,
+      )
+      let doc : @protocol.CrossBatchOrderDoc = {
+        initial_inventory: opening,
+        batches: [input_step("A", 600, [x]), input_step("B", 900, [y])],
+      }
+      let cmp = @protocol.compare_cross_batch_strategies(doc, VerticalFirst)
+      assert_eq(cmp.rows.length(), 3)
+      for row in cmp.rows {
+        assert_eq(row.is_valid, !duplicate)
+        assert_eq(row.aborted, duplicate)
+        assert_eq(row.delivered_part_count, if duplicate { 1 } else { 2 })
+        assert_eq(
+          row.external_input_material_area,
+          if duplicate {
+            300000L
+          } else {
+            750000L
+          },
+        )
+        assert_eq(row.cross_batch_utilization_bps, Some(10000L))
+      }
+    }
+  }
+}
+
+///|
+test "skipped additions cannot reprice stock used before the failure" {
+  let board = @panelsaw.StockItem::new_board("B", 1000, 500, "OAK", 18)
+  for id in ["B", "NEXT"] {
+    let future = @panelsaw.StockItem::new_board(id, 2000, 500, "OAK", 18)
+    let doc : @protocol.CrossBatchOrderDoc = {
+      initial_inventory: { items: [board], },
+      batches: [
+        input_step("A", 600, []),
+        input_step("B", 5000, []),
+        input_step("SKIP", 300, [future]),
+      ],
+    }
+    let cmp = @protocol.compare_cross_batch_strategies(doc, VerticalFirst)
+    assert_true(cmp.best_strategy_id is None)
+    for row in cmp.rows {
+      assert_eq(row.failed_batch_id, Some("B"))
+      assert_eq(row.skipped_batch_ids, ["SKIP"])
+      assert_eq(row.external_input_material_area, 500000L)
+      assert_eq(row.cross_batch_utilization_bps, Some(6000L))
+    }
+  }
+}
+
+///|
+test "opening remnant is external once, its reissued child is internal" {
+  let root = @panelsaw.StockItem::new_board("root", 1200, 500, "OAK", 18)
+  let rem = @panelsaw.StockItem::new_remnant("R", root, "past", 2, 1000, 500)
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: { items: [rem], },
+    batches: [input_step("A", 600, []), input_step("B", 300, [])],
+  }
+  for row in @protocol.compare_cross_batch_strategies(doc, VerticalFirst).rows {
+    assert_true(row.is_valid)
+    assert_eq(row.consumed_remnant_count, 2)
+    assert_eq(row.processed_material_area, 698500L)
+    assert_eq(row.external_input_material_area, 500000L)
+    assert_eq(row.cross_batch_utilization_bps, Some(9000L))
+  }
+}

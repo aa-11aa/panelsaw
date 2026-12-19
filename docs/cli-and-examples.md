@@ -11,9 +11,16 @@ moon run --target js cmd/panelsaw -- --version
 
 ### Exit Codes
 
-- `0`: Command succeeded (complete plan, valid input check, valid plan verification, or export completed).
+- `0`: Command succeeded under its own criteria (see below).
 - `1`: CLI usage/argument error, missing/unreadable input file, output file already exists (without `--force`), input/output path collision, write failure, or JSON protocol parse/schema error.
-- `2`: Valid input/request, but planning returned `partial` or `no_plan_found`, or independent validation failed (`is_valid = false`).
+- `2`: Planning missed complete delivery, comparison found no recommendable strategy, or an input check or independent validation failed.
+
+After successful parsing and output writing, the command-specific criteria are:
+
+- `plan` returns 0 for a complete, independently valid plan. `batch --input` without `--plan` returns 0 if every batch is complete and the sequence validates. Partial delivery returns 2.
+- `compare` returns 0 if a strategy is recommended (`best_strategy_id` is present and non-null), even with unplaced parts. For complete delivery, check the recommended row's `unplaced_part_count` and, for cross-batch comparisons, batch statuses and `aborted`. No recommendation returns 2.
+- `batch --plan` returns 0 if the ledger validates, including a valid partial ledger. With `--input` it checks against the external order. Without `--input` it checks internal ledger consistency. A successful check does not certify full delivery.
+- `check`, `validate`, `svg`, and `replay` return 0 for a valid input or result as applicable, and 2 when the respective independent check fails.
 
 ### Safety Guarantees
 

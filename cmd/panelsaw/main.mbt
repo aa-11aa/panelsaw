@@ -222,6 +222,66 @@ fn parse_opts(args : Array[String], start : Int32) -> Result[CliOpts, String] {
 }
 
 ///|
+/// Inspect only declared stock. A consumed ID stays reserved, but future
+/// planner-generated remnants cannot be inferred by check.
+fn check_cross_batch_input(
+  doc : @protocol.CrossBatchOrderDoc,
+) -> Array[@lib.BatchValidationIssue] {
+  let issues : Array[@lib.BatchValidationIssue] = []
+  let declared = doc.initial_inventory.clone()
+  let seen : Map[String, Bool] = Map([])
+  for item in declared.items {
+    seen[item.id] = true
+  }
+  for b in doc.batches {
+    let batch_id = Some(b.order.batch_id)
+    for issue in @lib.validate_batch_order(b.order) {
+      issues.push(issue)
+    }
+    for board in b.added_new_boards {
+      let start = issues.length()
+      for issue in @lib.validate_stock_item(board, batch_id~) {
+        issues.push(issue)
+      }
+      if board.kind != @lib.NewBoard || board.status != @lib.Available {
+        issues.push(
+          @lib.make_batch_issue(
+            @lib.StockStateMismatch,
+            "NewBoard with Available status",
+            "invalid added_new_board state",
+            "Added new board must have kind=NewBoard and status=Available.",
+            batch_id~,
+            stock_id=Some(board.id),
+          ),
+        )
+      }
+      if seen.contains(board.id) {
+        issues.push(
+          @lib.make_batch_issue(
+            @lib.DuplicateStockId,
+            "unique added new board id",
+            board.id,
+            "Added new board ID duplicates an existing or previously added stock ID.",
+            batch_id~,
+            stock_id=Some(board.id),
+          ),
+        )
+      }
+      seen[board.id] = true
+      if issues.length() == start {
+        declared.items.push(board)
+      }
+    }
+  }
+  // One global pass also catches a newly declared board colliding with
+  // a historical parent or origin that had no corresponding stock row.
+  for issue in @lib.validate_inventory_integrity(declared) {
+    issues.push(issue)
+  }
+  issues
+}
+
+///|
 fn run_check(opts : CliOpts) -> Unit {
   let in_path = match opts.input {
     Some(p) => p
@@ -350,15 +410,7 @@ fn run_check(opts : CliOpts) -> Unit {
       match @protocol.decode_cross_batch_order(src) {
         Err(e) => fail_proto(e)
         Ok(doc) => {
-          let issues : Array[@lib.BatchValidationIssue] = []
-          for iss in @lib.validate_inventory_integrity(doc.initial_inventory) {
-            issues.push(iss)
-          }
-          for b in doc.batches {
-            for iss in @lib.validate_batch_order(b.order) {
-              issues.push(iss)
-            }
-          }
+          let issues = check_cross_batch_input(doc)
           let ok = issues.length() == 0
           let report = @protocol.encode_batch_validation_report(
             "cross_batch_order",
