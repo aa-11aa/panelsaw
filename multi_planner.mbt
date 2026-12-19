@@ -579,6 +579,18 @@ pub fn plan_batch_with_additions(
   let used_stock_ids : Map[String, Bool] = Map([])
   for item in working.items {
     used_stock_ids[item.id] = true
+    // Historical lineage references are part of the stock-ID namespace even
+    // when their target entity is outside the snapshot. Generating a new
+    // remnant with one of these IDs would silently turn a missing parent or
+    // origin into a known stock item, changing the meaning of existing
+    // lineage. Preserve those referenced names when allocating new IDs.
+    if !is_blank(item.origin_board_id) {
+      used_stock_ids[item.origin_board_id] = true
+    }
+    match item.parent_stock_id {
+      Some(pid) => if !is_blank(pid) { used_stock_ids[pid] = true }
+      None => ()
+    }
   }
 
   let mut consumed_new_area = 0L
