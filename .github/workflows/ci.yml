@@ -77,6 +77,9 @@ jobs:
       - name: Run Wasm vs CLI parity suite
         run: node scripts/wasm_cli_parity.mjs
 
+      - name: Run independent stock-provenance reference model
+        run: node scripts/stock_provenance_model_regression.mjs
+
       - name: Run real headless browser regression suite
         shell: bash
         run: |
