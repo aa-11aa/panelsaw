@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
+
+## 0.1.1 — 2026-12-19 (local release candidate; not yet published)
+
+> 0.1.1 is a local release candidate. It has **not** been published to Mooncakes, tagged, released on GitHub, or deployed to Pages. Version 0.1.0 is retained below as the historical baseline.
+
+### Fixed
+
+- **Browser layout and diagnostics**: desktop layouts at 16 resolution/mode combinations no longer overflow, clip or overlap controls; the Case D conflict panel renders diagnostics derived from the live engine fields.
+- **Browser import recomputation**: import result reuse and request ordering prevent duplicate engine calls and stale results; invalid raw-byte imports do not replace the previous valid result, and rapid consecutive imports resolve to the latest file.
+- **Stock provenance integrity**: known-origin checks now cover missing intermediate parents and historical references; added boards and zero-batch sequences are validated against the initial inventory; same-origin remnant descendants must agree on material, thickness and grain regardless of missing parents; current available descendant area is counted once. Unified stock-ID provenance now applies actual entities, missing origin IDs and historical parent references under one origin constraint.
+- **Empty-batch validation**: a multi-batch sequence validates its opening inventory before iterating batches, so an empty batch cannot skip an invalid opening snapshot.
+- **SVG/XML output**: XML 1.0-invalid scalar characters are rendered as visible escapes in SVG identifiers while JSON plan IDs remain unchanged.
+- **Automatic remnant IDs**: generated remnant IDs reserve existing stock IDs, historical `parent_stock_id`/`origin_board_id` references (including absent entities) and IDs allocated in the current round; old names are kept when free, otherwise a deterministic suffix is used without rewriting historical references.
+
+### Added
+
+- `plan --compact` emits no-whitespace JSON; default and compact outputs warn when the actual emitted bytes exceed the 4 MiB `--plan` read limit, including the trailing LF written to stdout, and never truncate content.
+- An independent stock-provenance reference model (`scripts/stock_provenance_model_regression.mjs`) enumerates small actual/missing-node inventories in forward and reversed order and compares the production `check` result with an independent role-constraint model. The current suite covers 432 generated cases and 864 evaluations with zero false accepts, false rejects or order differences.
+- Additional permanent regressions for inventory lineage, empty batches, remnant-ID collisions, SVG/XML characters, browser wait/bootstrap and missing-node provenance roles; the MoonBit suite now contains 73 tests, all run on JS and Wasm.
+
+### Compatibility
+
+- JSON Protocol v1 and the public library interface remain compatible; no core planning heuristic, cut-stage rule or scoring rule was changed for this release.
+- `--version` reports `panelsaw 0.1.1 (protocol v1)`. The obsolete development-stage marker is removed.
+- Versioned module-dependency examples in the READMEs retain 0.1.0 as the historical example until 0.1.1 is actually published; local source/unpacked-archive examples use the 0.1.1 candidate.
+
+### Scope boundaries (unchanged)
+
+- `max_stages` applies to each inventory item's cut plan, not to an order or an original board's full lifecycle.
+- A remnant re-used in the same batch is a new stock and restarts its stage count at stage 1.
+- The built-in planner's third stage is only for trimming excess primary spans.
+- The independent validator checks geometry, direction, stage limits and executability per tree; it does not require a particular distribution of finished parts/remnant in the final stage.
+- All planners are deterministic heuristics and do not guarantee a global optimum; `Partial`/`NoPlanFound` does not prove mathematical infeasibility.
+- Case E's 90%/45% figures apply only to that sample and its specified denominators; they are not a general performance ranking or a 50% material-cost-saving claim.
+- Historical inventories without the original cutting trees cannot be proven geometrically realizable from snapshot metadata alone.
+- CLI input/`--plan` files and browser order imports retain the 4 MiB (4,194,304-byte) limit; the browser workbench is not claimed to support plan-file import or 5,000-part imports as a stable capability.
+
+## 0.1.0 — historical baseline
+
+The prior baseline established exact integer 2-/3-stage guillotine planning, independent cut-by-cut replay validation with zero area tolerance, cross-order remnant recovery and reuse, three-strategy comparison, JSON Protocol v1, the Node.js CLI, static SVG rendering and the Wasm browser workbench. It remains the historical version until 0.1.1 is actually published.

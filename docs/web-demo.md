@@ -2,7 +2,7 @@
 
 ## 1. Architecture
 
-PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN application powered directly by the compiled **MoonBit standard linear-memory WebAssembly 1.0** module (`web_bridge.wasm`, ~394 KB, zero external Wasm imports).
+PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN application powered directly by the compiled **MoonBit standard linear-memory WebAssembly 1.0** module (`web_bridge.wasm`, ~411 KB, zero external Wasm imports).
 
 - **MoonBit Wasm Engine (`web_bridge/`)**: Declared with `pkgtype(kind: "foreign_library")` and `#export_name` attributes (`in_reset`, `in_push_u16`, `run_op`, `out_len`, `out_get_u16`). Uses a lossless UTF-16 code-unit Int32 ABI with zero dependency on experimental Wasm-GC flags, ensuring broad compatibility across Chrome, Edge, Firefox, and Safari.
 - **Zero Duplicate Logic**: All staged guillotine planning, multi-board / cross-batch remnant reuse, strategy comparison, independent replay validation, step-by-step replay construction, and static SVG generation execute inside the sealed MoonBit engine compiled to Wasm.

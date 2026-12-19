@@ -7,7 +7,8 @@
 
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
-- **MoonBit 模块**：`aa-11aa/panelsaw`（版本 `0.1.0`，许可证 `MIT`）
+- **MoonBit 模块**：`aa-11aa/panelsaw`（候选版本 `0.1.1`，历史版本 `0.1.0`，许可证 `MIT`）
+- **发布状态**：`0.1.1` 是本地发布候选，**尚未发布**到 Mooncakes、未打 tag、未创建 GitHub Release、未部署 Pages；`0.1.0` 为历史版本。变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
@@ -19,7 +20,7 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 1. **工业 2-stage / 3-stage 分级贯穿直切规划与独立逐刀重放校验**：输出完整切割树（`CutTree`）与有序刀次序列，由独立校验器从外部原始订单出发逐刀重放，严格保证面积守恒误差为 **`0 mm²`**（零浮点容差）。
 2. **跨订单余料回收与全链路追踪**：基于可配置的宽/高/面积阈值（`>=` 严格边界）自动区分可回收余料与废料，追踪 `原板 → 批次 → 叶节点 → 二次切割 → 最终废料` 完整来源链并防止重复领用或虚增面积。
-3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（~394 KB，零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
+3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（~411 KB，零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
 
 ---
 
@@ -95,9 +96,9 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-### 方式 A：通过 MoonBit 模块依赖引入（`0.1.0`）
+### 方式 A：通过 MoonBit 模块依赖引入（历史版本示例 `0.1.0`）
 
-在你的 MoonBit 工程 `moon.mod` 中声明依赖：
+`0.1.1` 尚未发布，因此这里的版本化依赖示例保留历史版本 `0.1.0`；待 `0.1.1` 实际发布后再替换为 `@0.1.1`。在你的 MoonBit 工程 `moon.mod` 中声明依赖：
 
 ```
 import { "aa-11aa/panelsaw@0.1.0" }
@@ -123,8 +124,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.0" }
+import { "aa-11aa/panelsaw@0.1.1" }
 ```
+
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.1` 是本地工作区中的候选库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```
