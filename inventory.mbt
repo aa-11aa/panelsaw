@@ -1081,7 +1081,79 @@ pub fn validate_inventory_integrity(
     }
   }
 
-  // 6. Known-root current-available-remnant bound. A missing intermediate parent
+  // 6. Immutable provenance metadata belongs to the origin board, not to the
+  //    immediate parent chain. All remnant descendants sharing one
+  //    origin_board_id must agree on material, thickness and grain even when
+  //    their direct parents differ, both parents are missing, or the origin
+  //    board itself is outside the snapshot. Dimensions are intentionally not
+  //    compared: descendants of one board legitimately have different sizes.
+  let origin_children : Map[String, Array[StockItem]] = Map([])
+  for item in inventory.items {
+    if item.kind == ReusableRemnant {
+      match origin_children.get(item.origin_board_id) {
+        Some(list) => list.push(item)
+        None => origin_children[item.origin_board_id] = [item]
+      }
+    }
+  }
+  for origin, children in origin_children {
+    let mut first_id = ""
+    let mut first_material = ""
+    let mut first_thickness = 0
+    let mut first_grain = NoGrain
+    let mut have_first = false
+    for child in children {
+      if !have_first {
+        first_id = child.id
+        first_material = child.material
+        first_thickness = child.thickness
+        first_grain = child.grain
+        have_first = true
+      } else {
+        if child.material != first_material {
+          issues.push(
+            make_batch_issue(
+              MaterialMismatch,
+              "all descendants sharing origin_board_id \{origin} have material = \{first_material} (from \{first_id})",
+              "descendant \{child.id} claims material = \{child.material}",
+              "Descendants sharing one origin_board_id claim conflicting materials, regardless of different or missing immediate parents.",
+              batch_id~,
+              stock_id=Some(child.id),
+              board_id=Some(origin),
+            ),
+          )
+        }
+        if child.thickness != first_thickness {
+          issues.push(
+            make_batch_issue(
+              ThicknessMismatch,
+              "all descendants sharing origin_board_id \{origin} have thickness = \{first_thickness} (from \{first_id})",
+              "descendant \{child.id} claims thickness = \{child.thickness}",
+              "Descendants sharing one origin_board_id claim conflicting thicknesses, regardless of different or missing immediate parents.",
+              batch_id~,
+              stock_id=Some(child.id),
+              board_id=Some(origin),
+            ),
+          )
+        }
+        if child.grain != first_grain {
+          issues.push(
+            make_batch_issue(
+              IllegalGrainRotation,
+              "all descendants sharing origin_board_id \{origin} have grain = \{format_grain(first_grain)} (from \{first_id})",
+              "descendant \{child.id} claims grain = \{format_grain(child.grain)}",
+              "Descendants sharing one origin_board_id claim conflicting grain directions, regardless of different or missing immediate parents.",
+              batch_id~,
+              stock_id=Some(child.id),
+              board_id=Some(origin),
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  // 7. Known-root current-available-remnant bound. A missing intermediate parent
   //    cannot be used to hide area over-allocation against a known origin board.
   //    Only Available remnants are summed: a Consumed intermediate and its active
   //    descendant must never both be added to the same current-live total. This
