@@ -570,6 +570,38 @@ pub fn Inventory::available_area(self : Inventory) -> Int64? {
 }
 
 ///|
+/// Constrain one stock-ID namespace entry to belong to one origin board.
+/// This applies to actual stock rows and IDs that appear only as historical
+/// references. A missing entity is not a wildcard: decidable role evidence
+/// must agree.
+fn constrain_stock_origin(
+  origin_of : Map[String, String],
+  issues : Array[BatchValidationIssue],
+  subject_id : String,
+  claimed_origin : String,
+  evidence : String,
+  batch_id~ : String? = None,
+) -> Unit {
+  match origin_of.get(subject_id) {
+    None => origin_of[subject_id] = claimed_origin
+    Some(existing) =>
+      if existing != claimed_origin {
+        issues.push(
+          make_batch_issue(
+            LineageOriginMismatch,
+            "stock ID \{subject_id} belongs to exactly one origin board = \{existing}",
+            "constraint from \{evidence} claims origin = \{claimed_origin}",
+            "Stock ID is used with conflicting origin-board roles; a missing stock entity does not exempt the provenance constraint.",
+            batch_id~,
+            stock_id=Some(subject_id),
+            board_id=Some(existing),
+          ),
+        )
+      }
+  }
+}
+
+///|
 /// Independently validate global integrity of an Inventory snapshot.
 ///
 /// Checks enforced:
@@ -582,6 +614,10 @@ pub fn Inventory::available_area(self : Inventory) -> Int64? {
 ///    - Remnant dimensions and area must not exceed parent (`RemnantExceedsParent`).
 ///    - Material, thickness, grain, and `origin_board_id` must match parent.
 /// 5. Lineage graph is acyclic (`LineageCycleDetected`).
+/// 6. Stock-ID provenance is consistent across actual entities and missing
+///    historical references: one ID has one origin, origins are self-rooted,
+///    parents share their child's origin, and missing-node role contradictions
+///    are rejected.
 ///
 /// External historical remnant trust boundary:
 /// - A `ReusableRemnant` whose `parent_stock_id` is absent from the snapshot is permitted
@@ -613,6 +649,46 @@ pub fn validate_inventory_integrity(
       )
     } else {
       by_id[item.id] = item
+    }
+  }
+
+  // Unified stock-ID provenance constraints over actual entities and historical
+  // references that have no entity. Every ID belongs to one origin board:
+  // - an actual row's ID belongs to its declared origin (NewBoard -> itself);
+  // - every origin_board_id is a root and therefore belongs to itself;
+  // - a parent_stock_id must belong to the same origin as its child.
+  // This catches missing-node roles such as "B1 is R's root, while R2 claims B1
+  // as a B2 descendant", cross-node contradiction cycles, and same-ID
+  // root/descendant roles.
+  let origin_of : Map[String, String] = Map([])
+  for item in inventory.items {
+    constrain_stock_origin(
+      origin_of,
+      issues,
+      item.id,
+      item.origin_board_id,
+      "stock row \{item.id}",
+      batch_id~,
+    )
+    constrain_stock_origin(
+      origin_of,
+      issues,
+      item.origin_board_id,
+      item.origin_board_id,
+      "origin root declaration on \{item.id}",
+      batch_id~,
+    )
+    match item.parent_stock_id {
+      Some(pid) =>
+        constrain_stock_origin(
+          origin_of,
+          issues,
+          pid,
+          item.origin_board_id,
+          "parent_stock_id of \{item.id}",
+          batch_id~,
+        )
+      None => ()
     }
   }
 
