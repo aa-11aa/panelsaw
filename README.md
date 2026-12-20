@@ -34,6 +34,8 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
   - 原板四边独立修边作为预处理一次核算（`trim_loss = board_area - usable_area`，四角不重复计入）；跨批次复用已修边余料默认不重复扣修边（`NoRetrim`），如需再修边须显式指定（`ExplicitRetrim`）。
   - 支持材料类别、厚度匹配与纹理方向（`NoGrain` / `HorizontalGrain` / `VerticalGrain`）对 90° 旋转的限制。
 
+> **阶段作用域（重要）**：`max_stages` 作用于**每个库存单元对应的一棵切割计划树**，不是每张原板或整个订单的全局累计。同一批次回收余料被重新领用时，它是新的 stock，阶段从 1 重新起算；沿原始板材血缘由新板→余料→二次余料的完整加工路径可能超过 2 或 3 阶段。当前不提供“原板全生命周期统一阶段预算”。另外，`max_stages=3` 的第三阶段只用于修整条带多余跨度（不是通用第三切割阶段）；它更接近原 2GCSP 的最终修整层，但不应被当作与外部实现的完全等价配置。详见 [docs/limitations-and-scope.md](docs/limitations-and-scope.md)。
+
 ---
 
 ## 3. 独立逐刀重放校验与信任边界
@@ -72,6 +74,8 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
   - `BestFit+VerticalFirst` / `NewStockFirst+VerticalFirst`：新板 2 张（外部投入 `1,000,000 mm²`），交付 `450,000 mm²`，跨批次利用率 **`45.00%`**，误差 `0 mm²`。
   - *适用范围说明*：`90% / 45% / 45%` 仅针对上述特定跨批次示例，不代表普遍提升比例，也不预设任一策略永远获胜。
 - **批量确定性对照（`cmd/main`）**：**120 组**无 ID 业务去重场景 × 2 批次 × 3 策略 = **720 次规划**，独立重放失败 **`0`**，面积守恒失败 **`0`**；`RemnantFirst`、`BestFit`、`NewStockFirst` 在不同场景下各有胜负与平局。
+- **Case E 的分母与期末库存**：`90.00%` 的分母是 RemnantFirst 实际领用的新板 `500,000 mm²`（`450,000/500,000`）；`45.00%` 的分母是两张新板 `1,000,000 mm²`（`450,000/1,000,000`）。按相同期初库存 `1,000,000 mm²` 计三者都是 45%。RemnantFirst 期末另有未使用完整新板 `500,000 mm²` 和 `47,000 mm²` 废料、可回收余料 0；另两种策略期末有 `547,000 mm²` 可回收余料。90%/45% 不是 50% 的材料成本节约。
+- **BestFit 优先级**：`placed_count` 降序 → `scrap_area` 升序 → `util_bps` 降序 → `loss_area` 升序 → `cut_count` 升序 → 优先 `ReusableRemnant` → `stock.id` 升序；这是局部确定性启发式，不保证全局最优。详见限制说明文档。
 
 ---
 
@@ -181,6 +185,8 @@ moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.j
 moon run --target js cmd/panelsaw -- compare --input examples/case_e_cross_batch_compare.json --output out/case_e_compare.json
 ```
 
+`plan` 可追加 `--compact` 输出无空白 JSON，以降低不可回读的大计划文件字节数；默认输出仍是 pretty JSON。CLI 输入文件（含 `--plan`）和协议 JSON 的 4 MiB 限制不变；输出超过 4 MiB 时会在 stderr 警告，紧凑后仍超过也会警告且不截断内容。详见 [docs/cli-and-examples.md](docs/cli-and-examples.md) 与 [docs/limitations-and-scope.md](docs/limitations-and-scope.md)。
+
 ---
 
 ## 8. Wasm 浏览器工作台本地构建与预览
@@ -236,6 +242,8 @@ node scripts/browser_regression.mjs
 - **不涉及机床控制**：本项目专注于整数几何排样、分级工艺约束与独立校验，**不包含** CNC 机床控制、G-code 生成或硬件驱动。
 - **历史库存验证边界**：对于不包含原始切割树的外部历史余料快照，校验器可验证来源元数据完整性、唯一性与直接子余料累计面积不大于已知父板面积（必要条件），但不能独立证明缺失切割树的历史几何可实现性。
 - **平台边界**：`cmd/panelsaw` 依赖 Node.js 文件系统适配，仅支持 `--target js`；核心库、`protocol`、`replay`、`render`、`web_bridge` 均支持 JS/Wasm 双后端；网页工作台需通过 HTTP 服务加载 `.wasm`。
+- **容量与浏览器边界**：CLI 输入文件/`--plan` 与协议 JSON 的上限仍为 4 MiB（4,194,304 字节）；页面本地导入同为 4 MiB 且只接受订单文档，不支持 plan 文件导入。`plan` 支持可选的 `--compact` 无空白 JSON；默认输出超过 4 MiB 会警告，紧凑后仍超过也会警告但不截断。浏览器 2000 件 multi-board 导入已实测；5000 件浏览器导入未作为稳定能力承诺。详见 [docs/limitations-and-scope.md](docs/limitations-and-scope.md)。
+- **Web/CLI 覆盖**：Web 覆盖内置示例、三类订单导入、单板回放、跨订单余料、三策略 compare、冲突诊断；CLI 另提供 `check/plan/validate/compare/svg/replay/batch`。浏览器不支持 plan 导入，也不提供 CLI 的全部批量导出能力。
 
 ---
 

@@ -22,6 +22,7 @@ moon run --target js cmd/panelsaw -- --version
 - Output path pointing to ANY input file (`--input` or `--plan`) is strictly rejected BEFORE writing, **even when `--force` is passed** (resolving relative/absolute paths, Windows case aliases, symlinks/junctions, and hard links).
 - Input files are read as raw bytes (4 MiB limit), reject UTF-8 BOM (`EF BB BF`), and use fatal UTF-8 decoding (rejecting invalid bytes instead of silently substituting `U+FFFD`).
 - File writes use sibling temp file + atomic rename so failures never leave half-written outputs.
+- `plan --compact` emits the same plan JSON without formatting whitespace; default `plan` output remains pretty JSON. Outputs larger than the 4 MiB `--plan` read limit are still written but produce a stderr warning; if the compact form still exceeds 4 MiB the warning says so and the content is not truncated. A generated plan must fit the 4 MiB `--plan` limit to be re-read by `validate/svg/replay/batch`.
 
 ## 2. Reproducible Demo Workflows
 

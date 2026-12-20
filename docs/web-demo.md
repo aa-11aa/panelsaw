@@ -9,6 +9,14 @@ PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN
 - **Browser Layer (`web/`)**: Pure HTML/CSS/ES-Module JS handling only user input, parameter editing, interactive proportional SVG canvas (zoom/pan, complete cut & leaf tables without truncation), local JSON import/export, and SVG download. All user data stays strictly in the browser.
 - **GitHub Pages Ready**: All asset fetches (`./assets/web_bridge.wasm`, `./examples/*.json`) use relative paths so the static `web/dist/` directory works both on local HTTP preview and under GitHub Pages subpaths.
 
+### Import execution and limits
+
+- A valid local order import uses the current selected cut direction for its protocol/compute preflight and reuses that same full engine result for the immediately following replay/compare render. It does not call the same full planning/comparison op twice for one file.
+- The cached result is tied to the order object, dataset, and cut direction; it is cleared on consumption, mode change, parameter change, direction change, import failure, and a newer file request. A successful result is never reused after its matching conditions change.
+- Raw-byte, UTF-8, BOM, and JSON/kind checks still run before state is committed. Invalid input does not replace the previous valid result. Rapid consecutive file selections use a request sequence so an earlier read cannot overwrite a later selection.
+- Local file import has the same 4 MiB (4,194,304-byte) raw-byte limit as the CLI. The page accepts only `single_board_order` / `multi_board_order` / `cross_batch_order`; **plan document import is not supported** (plans can be downloaded, not imported back into this page).
+- Browser multi-board import has been exercised up to 2,000 parts; 5,000-part browser imports are not claimed as a stable capability. Use the CLI or split orders for larger runs.
+
 ## 2. Build & Local Preview Commands
 
 ```bash
@@ -33,4 +41,6 @@ node scripts/build_web.mjs
 node scripts/cli_regression.mjs
 node scripts/wasm_cli_parity.mjs
 node scripts/browser_regression.mjs
+node scripts/browser_import_regression.mjs
+node scripts/cli_capacity_regression.mjs
 ```
