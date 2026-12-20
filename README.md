@@ -6,7 +6,7 @@
 **板材分级直切规划与工艺校验引擎（Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator）**
 
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
-- **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
+- **在线 Wasm 演示工作台入口**：https://aa-11aa.github.io/panelsaw/ （当前本地 0.1.1 候选尚未部署，线上内容和 CI 徽章不代表本候选的部署或验证结果。）
 - **MoonBit 模块**：`aa-11aa/panelsaw`（候选版本 `0.1.1`，历史版本 `0.1.0`，许可证 `MIT`）
 - **发布状态**：`0.1.1` 是本地发布候选，**尚未发布**到 Mooncakes、未打 tag、未创建 GitHub Release、未部署 Pages；`0.1.0` 为历史版本。变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -20,7 +20,7 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 1. **工业 2-stage / 3-stage 分级贯穿直切规划与独立逐刀重放校验**：输出完整切割树（`CutTree`）与有序刀次序列，由独立校验器从外部原始订单出发逐刀重放，严格保证面积守恒误差为 **`0 mm²`**（零浮点容差）。
 2. **跨订单余料回收与全链路追踪**：基于可配置的宽/高/面积阈值（`>=` 严格边界）自动区分可回收余料与废料，追踪 `原板 → 批次 → 叶节点 → 二次切割 → 最终废料` 完整来源链并防止重复领用或虚增面积。
-3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（~411 KB，零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
+3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（~411 KiB，零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
 
 ---
 
@@ -203,7 +203,9 @@ node scripts/serve_web.mjs --port 4173
 # 浏览器访问 http://127.0.0.1:4173/
 ```
 
-### 实跑浏览器工作台截图
+### 历史工作台截图
+
+以下五张截图来自较早版本，仅用于说明功能流程。当前 0.1.1 候选界面与 Wasm 构建体积已有变化。
 
 | 默认工业工作台（Case A 三阶段） | 逐刀切割过程（Step 3 / 6 高亮） |
 |---|---|
@@ -235,6 +237,9 @@ node scripts/build_web.mjs
 node scripts/cli_regression.mjs
 node scripts/wasm_cli_parity.mjs
 node scripts/browser_regression.mjs
+node scripts/browser_import_regression.mjs
+node scripts/cli_capacity_regression.mjs
+node scripts/stock_provenance_model_regression.mjs
 ```
 
 ---
@@ -245,7 +250,7 @@ node scripts/browser_regression.mjs
 - **不涉及机床控制**：本项目专注于整数几何排样、分级工艺约束与独立校验，**不包含** CNC 机床控制、G-code 生成或硬件驱动。
 - **历史库存验证边界**：对于不包含原始切割树的外部历史余料快照，校验器可验证来源元数据完整性、唯一性、已知父板的全部直接子项历史累计面积、缺中间父时对已知原板的来源/状态/材料/厚度/纹理/尺寸一致性，并按已知原板用受检 Int64 限制当前可用余料面积之和（已消耗中间代不与后代重复累加）；同一缺失父库存的直接子项必须共享原板/材质等快照内可判定元数据。**同一 `origin_board_id` 的所有余料后代必须材料/厚度/纹理一致**，即使直接父不同、直接父缺失或原板快照不存在，也不得绕过；不同后代的尺寸差异不视为来源冲突。**库存编号来源约束**覆盖实际实体和仅存在于历史引用中的缺档编号：每个库存编号只能归属于一个原板，原板编号必须以自身为来源根，`parent_stock_id` 必须与子库存同属一个原板；禁止原板编号同时成为其他原板的后代，也禁止缺档节点的可判定循环或矛盾来源关系。这些仍是必要条件，不能独立证明缺失切割树的历史几何可实现性；历史余料/库存的真实性由输入方负责。自动分配新余料 ID 时，缺失实体的历史 `parent_stock_id`/`origin_board_id` 引用也作为占用名：无冲突保留旧编号，冲突确定性使用可用后缀，不修改历史引用。
 - **平台边界**：`cmd/panelsaw` 依赖 Node.js 文件系统适配，仅支持 `--target js`；核心库、`protocol`、`replay`、`render`、`web_bridge` 均支持 JS/Wasm 双后端；网页工作台需通过 HTTP 服务加载 `.wasm`。
-- **容量与浏览器边界**：CLI 输入文件/`--plan` 与协议 JSON 的上限仍为 4 MiB（4,194,304 字节）；页面本地导入同为 4 MiB 且只接受订单文档，不支持 plan 文件导入。`plan` 支持可选的 `--compact` 无空白 JSON；默认输出超过 4 MiB 会警告，紧凑后仍超过也会警告但不截断。浏览器 2000 件 multi-board 导入已实测；5000 件浏览器导入未作为稳定能力承诺。详见 [docs/limitations-and-scope.md](docs/limitations-and-scope.md)。
+- **容量与浏览器边界**：CLI 输入文件、`--plan` 和页面本地导入的原始文件上限为 4 MiB（4,194,304 字节）。协议解析器另行检查字符串长度 `src.length()`，上限为 4,194,304。页面只接受订单文档，不支持 plan 文件导入。`plan` 支持可选的 `--compact` 无空白 JSON；默认输出超过 4 MiB 会警告，紧凑后仍超过也会警告但不截断。浏览器 2000 件 multi-board 导入已实测；5000 件浏览器导入未作为稳定能力承诺。详见 [docs/limitations-and-scope.md](docs/limitations-and-scope.md)。
 - **Web/CLI 覆盖**：Web 覆盖内置示例、三类订单导入、单板回放、跨订单余料、三策略 compare、冲突诊断；CLI 另提供 `check/plan/validate/compare/svg/replay/batch`。浏览器不支持 plan 导入，也不提供 CLI 的全部批量导出能力。
 
 ---

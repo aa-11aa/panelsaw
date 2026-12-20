@@ -14,12 +14,15 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 - **Empty-batch validation**: a multi-batch sequence validates its opening inventory before iterating batches, so an empty batch cannot skip an invalid opening snapshot.
 - **SVG/XML output**: XML 1.0-invalid scalar characters are rendered as visible escapes in SVG identifiers while JSON plan IDs remain unchanged.
 - **Automatic remnant IDs**: generated remnant IDs reserve existing stock IDs, historical `parent_stock_id`/`origin_board_id` references (including absent entities) and IDs allocated in the current round; old names are kept when free, otherwise a deterministic suffix is used without rewriting historical references.
+- **Cross-batch input checks and accounting**: the CLI preflight validates all declared new boards and reserves stock IDs across batches. Strategy comparisons count the external area of committed stock consumption, including initial remnants, without charging failed or skipped additions or re-counting internal remnants.
+- **Workbench failure and editing state**: an aborted result refreshes the replay controls, strategy table and downloads. Completed batches remain available for review. The single-board ID editor preserves special characters through reversible escaping and avoids duplicate default IDs after deletion and addition.
+- **Imported comparison orders**: imported data is kept separate from the built-in Case C/E examples and their demonstration controls, including when switching back or reimporting.
 
 ### Added
 
 - `plan --compact` emits no-whitespace JSON; default and compact outputs warn when the actual emitted bytes exceed the 4 MiB `--plan` read limit, including the trailing LF written to stdout, and never truncate content.
 - An independent stock-provenance reference model (`scripts/stock_provenance_model_regression.mjs`) enumerates small actual/missing-node inventories in forward and reversed order and compares the production `check` result with an independent role-constraint model. The current suite covers 432 generated cases and 864 evaluations with zero false accepts, false rejects or order differences.
-- Additional permanent regressions for inventory lineage, empty batches, remnant-ID collisions, SVG/XML characters, browser wait/bootstrap and missing-node provenance roles; the MoonBit suite now contains 73 tests, all run on JS and Wasm.
+- Additional permanent regressions for inventory lineage, empty batches, remnant-ID collisions, SVG/XML characters, browser wait/bootstrap, missing-node provenance roles and cross-batch external-input accounting. The MoonBit suite now contains 76 tests per target, all passing on JS and Wasm. Browser import regressions also cover aborted-result refresh, ID editing and imported-order isolation.
 
 ### Compatibility
 

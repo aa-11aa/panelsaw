@@ -24,7 +24,7 @@ After successful parsing and output writing, the command-specific criteria are:
 
 ### Safety Guarantees
 
-- `stdout` receives only machine-readable JSON or SVG; errors go exclusively to `stderr`.
+- Data subcommands write JSON or SVG to stdout (or to the requested output file). Independent validation or incomplete planning may emit a structured report or an SVG marked INVALID and return exit code 2. Usage, I/O, and protocol errors go to stderr. `--help` and `--version` print human-readable text to stdout.
 - Existing output files are never overwritten unless `--force` is explicitly passed.
 - Output path pointing to ANY input file (`--input` or `--plan`) is strictly rejected BEFORE writing, **even when `--force` is passed** (resolving relative/absolute paths, Windows case aliases, symlinks/junctions, and hard links).
 - Input files are read as raw bytes (4 MiB limit), reject UTF-8 BOM (`EF BB BF`), and use fatal UTF-8 decoding (rejecting invalid bytes instead of silently substituting `U+FFFD`).
@@ -39,6 +39,7 @@ After successful parsing and output writing, the command-specific criteria are:
 
 ```bash
 moon run --target js cmd/panelsaw -- check --input examples/case_a_3stage_order.json
+# The 2-stage example is expected to return exit code 2 (partial delivery).
 moon run --target js cmd/panelsaw -- plan --input examples/case_a_2stage_order.json --cut-strategy vertical-first --output out/case_a_2stage_plan.json
 moon run --target js cmd/panelsaw -- plan --input examples/case_a_3stage_order.json --cut-strategy vertical-first --output out/case_a_3stage_plan.json
 moon run --target js cmd/panelsaw -- validate --input examples/case_a_3stage_order.json --plan out/case_a_3stage_plan.json
@@ -71,6 +72,7 @@ moon run --target js cmd/panelsaw -- svg --input examples/case_c_compare_order.j
 ### Case D: Non-Overlapping Layout with Unexecutable Cut Sequence
 
 ```bash
+# The three commands in this example are expected to return exit code 2.
 moon run --target js cmd/panelsaw -- validate --input examples/case_d_unexecutable_order.json --plan examples/case_d_unexecutable_plan.json --output out/case_d_diag.json
 moon run --target js cmd/panelsaw -- svg --input examples/case_d_unexecutable_order.json --plan examples/case_d_unexecutable_plan.json --output out/case_d_invalid.svg
 moon run --target js cmd/panelsaw -- validate --input examples/case_d_unexecutable_order.json --plan examples/case_d_through_cut_conflict_plan.json
