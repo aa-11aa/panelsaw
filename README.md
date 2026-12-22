@@ -6,9 +6,9 @@
 **板材分级直切规划与工艺校验引擎（Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator）**
 
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
-- **在线 Wasm 演示工作台入口**：https://aa-11aa.github.io/panelsaw/ （当前本地 0.1.1 候选尚未部署，线上内容和 CI 徽章不代表本候选的部署或验证结果。）
-- **MoonBit 模块**：`aa-11aa/panelsaw`（候选版本 `0.1.1`，历史版本 `0.1.0`，许可证 `MIT`）
-- **发布状态**：`0.1.1` 是本地发布候选，**尚未发布**到 Mooncakes、未打 tag、未创建 GitHub Release、未部署 Pages；`0.1.0` 为历史版本。变更见 [CHANGELOG.md](CHANGELOG.md)。
+- **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
+- **MoonBit 模块**：`aa-11aa/panelsaw`（本文版本 `0.1.1`，历史版本 `0.1.0`，许可证 `MIT`）
+- **版本记录**：[更新日志](CHANGELOG.md) · [Mooncakes 版本列表](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ---
 
@@ -96,9 +96,9 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-### 方式 A：通过 MoonBit 模块依赖引入（候选版本 `0.1.1`）
+### 方式 A：通过 MoonBit 模块依赖引入（`0.1.1`）
 
-`0.1.1` 尚未发布。以下版本化依赖示例针对发布后的 `0.1.1`；当前从 Mooncakes 安装应使用历史版本 `0.1.0`（`import { "aa-11aa/panelsaw@0.1.0" }`）。在你的 MoonBit 工程 `moon.mod` 中声明依赖：
+在 Mooncakes 确认目标版本可用后，在工程的 `moon.mod` 中声明依赖。使用本地源码或解包文件请见方式 B。
 
 ```
 import { "aa-11aa/panelsaw@0.1.1" }
@@ -127,7 +127,7 @@ version = "0.1.0"
 import { "aa-11aa/panelsaw@0.1.1" }
 ```
 
-上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.1` 是本地工作区中的候选库版本。
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.1` 是本地工作区中的库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```
@@ -205,7 +205,7 @@ node scripts/serve_web.mjs --port 4173
 
 ### 历史工作台截图
 
-以下五张截图来自较早版本，仅用于说明功能流程。当前 0.1.1 候选界面与 Wasm 构建体积已有变化。
+以下五张截图来自较早版本，仅用于说明功能流程。0.1.1 的界面与 Wasm 构建体积已有变化。
 
 | 默认工业工作台（Case A 三阶段） | 逐刀切割过程（Step 3 / 6 高亮） |
 |---|---|

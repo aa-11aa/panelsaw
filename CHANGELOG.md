@@ -2,9 +2,9 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
-## 0.1.1 — 2026-12-19 (local release candidate; not yet published)
+## 0.1.1
 
-> 0.1.1 is a local release candidate. It has **not** been published to Mooncakes, tagged, released on GitHub, or deployed to Pages. Version 0.1.0 is retained below as the historical baseline.
+> Changes relative to 0.1.0. See [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw) for published versions.
 
 ### Fixed
 
@@ -28,7 +28,7 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 - JSON Protocol v1 and the public library interface remain compatible; no core planning heuristic, cut-stage rule or scoring rule was changed for this release.
 - `--version` reports `panelsaw 0.1.1 (protocol v1)`. The obsolete development-stage marker is removed.
-- Versioned module-dependency examples target the 0.1.1 candidate and explicitly note that it is not yet published; 0.1.0 remains documented as the historical version. Local source/unpacked-archive examples use the 0.1.1 candidate.
+- Versioned dependency and local workspace examples target 0.1.1. Version 0.1.0 is retained as the historical baseline.
 
 ### Scope boundaries (unchanged)
 
