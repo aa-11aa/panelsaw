@@ -64,15 +64,24 @@ pub fn stock_area(item : StockItem) -> Int64 {
 }
 
 ///|
-// True includes budget exhaustion: only exhaustive failure proves contradiction.
+priv enum HistoryCapacity {
+  Fits
+  Impossible
+  Unresolved
+}
+
+///|
 fn joint_history_fits(
   groups : Array[(Int64, Array[Int32])],
   capacities : Array[Int64],
   index : Int32,
   budget : Array[Int32],
-) -> Bool {
-  if index == groups.length() || budget[0] <= 0 {
-    return true
+) -> HistoryCapacity {
+  if index == groups.length() {
+    return Fits
+  }
+  if budget[0] <= 0 {
+    return Unresolved
   }
   budget[0] = budget[0] - 1
   let (area, candidates) = groups[index]
@@ -81,12 +90,89 @@ fn joint_history_fits(
       capacities[candidate] = capacities[candidate] - area
       let fits = joint_history_fits(groups, capacities, index + 1, budget)
       capacities[candidate] = capacities[candidate] + area
-      if fits {
-        return true
+      match fits {
+        Fits => return Fits
+        Unresolved => return Unresolved
+        Impossible => ()
       }
     }
   }
+  Impossible
+}
+
+///|
+// Necessary count bound for each sampled size threshold, using the union
+// of eligible slots for the groups at least that large. Count is saturated
+// at the demand, so very large residual areas cannot overflow the sum.
+fn history_threshold_conflict(
+  groups : Array[(Int64, Array[Int32])],
+  capacities : Array[Int64],
+) -> Bool {
+  let eligible : Map[Int32, Bool] = Map([])
+  let mut checks = 0
+  for index, group in groups {
+    let (area, candidates) = group
+    for slot in candidates {
+      eligible[slot] = true
+    }
+    if area <= 0L ||
+      (index + 1 < groups.length() && groups[index + 1].0 == area) {
+      continue
+    }
+    if checks >= 128 {
+      continue
+    }
+    checks = checks + 1
+    let demand = (index + 1).to_int64()
+    let mut slots = 0L
+    for slot, _ in eligible {
+      let count = capacities[slot] / area
+      if count >= demand - slots {
+        slots = demand
+        break
+      }
+      slots = slots + count
+    }
+    if slots < demand {
+      return true
+    }
+  }
   false
+}
+
+///|
+fn check_joint_history_capacity(
+  groups : Array[(Int64, Array[Int32])],
+  capacities : Array[Int64],
+) -> HistoryCapacity {
+  if history_threshold_conflict(groups, capacities) {
+    return Impossible
+  }
+  // A completed best-fit assignment is a constructive capacity certificate.
+  // It is cheap even for histories too large for exhaustive search.
+  let remaining = capacities.copy()
+  let mut greedy_fits = true
+  for (area, candidates) in groups {
+    let mut best = -1
+    for candidate in candidates {
+      if remaining[candidate] >= area &&
+        (best < 0 || remaining[candidate] < remaining[best]) {
+        best = candidate
+      }
+    }
+    if best < 0 {
+      greedy_fits = false
+      break
+    }
+    remaining[best] = remaining[best] - area
+  }
+  if greedy_fits {
+    return Fits
+  }
+  if groups.length() > 20 {
+    return Unresolved
+  }
+  joint_history_fits(groups, capacities, 0, [10000])
 }
 
 ///|
@@ -1497,23 +1583,44 @@ pub fn validate_inventory_integrity(
               (pid, area, eligible_ancestors.get(pid).unwrap_or([])),
             )
           }
-          named_groups.sort_by(fn(a, b) { a.0.compare(b.0) })
+          named_groups.sort_by(fn(a, b) {
+            if a.1 != b.1 {
+              b.1.compare(a.1)
+            } else if a.2.length() != b.2.length() {
+              a.2.length().compare(b.2.length())
+            } else {
+              a.0.compare(b.0)
+            }
+          })
           let groups = named_groups.map(fn(entry) { (entry.1, entry.2) })
-          if groups.length() <= 20 && !bound_overflow {
+          if !bound_overflow {
             let capacities = free_nodes.map(fn(entry) { entry.1 })
-            let budget = [10000]
-            if !joint_history_fits(groups, capacities, 0, budget) {
-              issues.push(
-                make_batch_issue(
-                  ParentChildrenAreaExceeded,
-                  "joint placement of disjoint available missing-parent groups",
-                  "all eligible residual capacity assignments exhausted",
-                  "Available disconnected groups cannot jointly fit connected ancestor capacities.",
-                  batch_id~,
-                  stock_id=Some(root_id),
-                  board_id=Some(root_id),
-                ),
-              )
+            match check_joint_history_capacity(groups, capacities) {
+              Fits => ()
+              Impossible =>
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "joint placement of disjoint available missing-parent groups",
+                    "necessary capacity bound failed or all assignments exhausted",
+                    "Available disconnected groups cannot jointly fit connected ancestor capacities.",
+                    batch_id~,
+                    stock_id=Some(root_id),
+                    board_id=Some(root_id),
+                  ),
+                )
+              Unresolved =>
+                issues.push(
+                  make_batch_issue(
+                    HistoryCapacityUnresolved,
+                    "verified joint capacity assignment",
+                    "bounded search could not establish an assignment",
+                    "Historical inventory capacity remains unresolved; provide additional lineage or a smaller verifiable snapshot before using this inventory. This does not prove geometric infeasibility.",
+                    batch_id~,
+                    stock_id=Some(root_id),
+                    board_id=Some(root_id),
+                  ),
+                )
             }
           }
           for (node, remaining) in free_nodes {

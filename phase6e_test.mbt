@@ -246,3 +246,69 @@ test "recovered ID cannot rebind a missing historical parent" {
   assert_false(result.is_valid)
   assert_eq(result.issues[0].code, DuplicateStockId)
 }
+
+///|
+test "unresolved joint history is diagnosed and cannot deliver" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("ROOT", 36, 1000, "OAK", 18),
+    status: Consumed,
+  }
+  let items = [root]
+  for index in 0..<18 {
+    let width = if index < 2 { 10 } else { 1 }
+    let child = @panelsaw.StockItem::new_remnant(
+      "C\{index}",
+      root,
+      "ROOT-CUT",
+      index + 1,
+      width,
+      1000,
+    )
+    items.push({ ..child, status: Consumed, })
+  }
+  let widths = [6, 5, 3, 2, 2, 2]
+  for _ in 0..<16 {
+    widths.push(1)
+  }
+  for index, width in widths {
+    let leaf = @panelsaw.StockItem::new_remnant(
+      "L\{index}",
+      root,
+      "MISSING-CUT",
+      1,
+      width,
+      1000,
+    )
+    items.push({ ..leaf, parent_stock_id: Some("M\{index}"), })
+  }
+  let order : @panelsaw.BatchOrder = {
+    batch_id: "REQUEST",
+    parts: [
+      {
+        part: { id: "PART", width: 1, height: 1000, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(0, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(1, 1, 0L),
+  }
+  for rows in [items, items.rev()] {
+    let opening : @panelsaw.Inventory = { items: rows, }
+    let issues = @panelsaw.validate_inventory_integrity(opening)
+    assert_eq(issues.length(), 1)
+    assert_eq(issues[0].code, HistoryCapacityUnresolved)
+    let (plan, closing) = @panelsaw.plan_batch_with_additions(
+      opening,
+      [],
+      order,
+      RemnantFirst,
+      VerticalFirst,
+    )
+    assert_eq(plan.status, InvalidInput)
+    assert_eq(plan.stats.delivered_part_count, 0)
+    assert_eq(closing, opening)
+  }
+}

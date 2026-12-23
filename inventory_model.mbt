@@ -283,6 +283,7 @@ pub(all) enum BatchValidationCode {
   ParentScrapped
   RemnantExceedsParent
   ParentChildrenAreaExceeded
+  HistoryCapacityUnresolved
   ParentBatchConflict
   DuplicateRemnantSource
   InvalidSourceBatch
