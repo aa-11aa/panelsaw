@@ -471,6 +471,7 @@ pub fn plan_batch_with_additions(
   order : BatchOrder,
   stock_strategy : StockSelectionStrategy,
   cut_strategy : PlanStrategy,
+  reserved_future_ids~ : Array[String] = [],
 ) -> (MultiBoardPlan, Inventory) {
   let bid = Some(order.batch_id)
   let input_issues = validate_batch_order(order)
@@ -577,6 +578,9 @@ pub fn plan_batch_with_additions(
   let mut remaining = order.parts.copy()
   let assignments : Array[BoardAssignment] = []
   let used_stock_ids : Map[String, Bool] = Map([])
+  for id in reserved_future_ids {
+    used_stock_ids[id] = true
+  }
   for item in working.items {
     used_stock_ids[item.id] = true
     // Historical lineage references are part of the stock-ID namespace even

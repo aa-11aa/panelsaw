@@ -278,6 +278,7 @@ try {
         assert.equal(r.status, valid ? 0 : 2, r.stderr || r.stdout);
         const j = JSON.parse(r.stdout);
         assert.equal(j.target_kind, doc.kind);
+        assert.equal(j.validation_scope, "order_input_only");
         assert.equal(j.is_valid, valid);
         assert.equal(j.conclusion_scope, valid ? "order_input_valid_feasibility_unproven" : "order_input_invalid_feasibility_unproven");
       }

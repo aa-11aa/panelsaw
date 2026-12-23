@@ -1130,7 +1130,7 @@ function renderRemnantRight() {
     diagHtml = `<div class="ledger-box" style="border-color:${diag.badgeKind === "warn" ? "#d97706" : "#dc2626"};background:${diag.badgeKind === "warn" ? "#fef3c7" : "#fee2e2"};color:${diag.badgeKind === "warn" ? "#92400e" : "#991b1b"};">
       <div style="font-weight:700;margin-bottom:4px;">诊断分类：${escHtml(diag.category)}</div>
       <div style="line-height:1.45;">${escHtml(diag.summary)}</div>
-      ${exec.aborted ? `<div class="mono" style="font-size:11px;margin-top:4px;">计划批次数=${exec.planned_batch_count} | 实际执行=${exec.executed_batch_count} | 失败批次=${escHtml(exec.failed_batch_id || "—")} | 未执行=${escHtml((exec.skipped_batch_ids || []).join(", ") || "无")}</div>` : ""}
+      ${exec.aborted ? `<div class="mono" style="font-size:11px;margin-top:4px;">计划批次数=${exec.planned_batch_count} | 已尝试=${exec.executed_batch_count} | 失败批次=${escHtml(exec.failed_batch_id || "—")} | 未执行=${escHtml((exec.skipped_batch_ids || []).join(", ") || "无")}</div>` : ""}
       ${issueLines}
     </div>`;
   }
@@ -1342,7 +1342,7 @@ function syncCompareCanvas() {
     setValidBadge("err", "跨批次提前中止");
     showCanvasAlert(
       "err",
-      `跨批次提前中止：计划 ${pickedRow.planned_batch_count} 批，实际执行 ${pickedRow.executed_batch_count} 批；失败批次 [${pickedRow.failed_batch_id}]；尚未执行批次 [${(pickedRow.skipped_batch_ids || []).join(", ") || "无"}]；原因：${pickedRow.abort_reason || "无可行方案"}。`,
+      `跨批次提前中止：计划 ${pickedRow.planned_batch_count} 批，已尝试 ${pickedRow.executed_batch_count} 批；失败批次 [${pickedRow.failed_batch_id}]；尚未执行批次 [${(pickedRow.skipped_batch_ids || []).join(", ") || "无"}]；原因：${pickedRow.abort_reason || "无可行方案"}。`,
     );
   } else if (!cmp.best_strategy_id) {
     setValidBadge("warn", "无可行推荐方案");
@@ -1362,7 +1362,7 @@ function syncCompareCanvas() {
     abortCard = `<div class="ledger-box" style="border-color:#dc2626;background:#fee2e2;color:#991b1b;">
       <div style="font-weight:700;margin-bottom:4px;">跨批次提前中止详情</div>
       <div class="ledger-row"><span>计划批次数</span><span class="mono">${pickedRow.planned_batch_count}</span></div>
-      <div class="ledger-row"><span>实际执行批次数</span><span class="mono">${pickedRow.executed_batch_count}</span></div>
+      <div class="ledger-row"><span>已尝试批次数</span><span class="mono">${pickedRow.executed_batch_count}</span></div>
       <div class="ledger-row"><span>失败批次</span><span class="mono">${escHtml(pickedRow.failed_batch_id || "—")}</span></div>
       <div class="ledger-row"><span>尚未执行批次</span><span class="mono">${escHtml((pickedRow.skipped_batch_ids || []).join(", ") || "无")}</span></div>
       <div style="margin-top:4px;font-size:11px;">${escHtml(pickedRow.abort_reason || "")}</div>

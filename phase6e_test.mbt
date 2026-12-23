@@ -142,3 +142,107 @@ test "sequence validator rejects duplicated empty batch without consuming stock"
   assert_eq(duplicate.issues[0].expected, "unique batch_id within one sequence")
   assert_eq(duplicate.issues[0].batch_id, Some("EMPTY"))
 }
+
+///|
+test "joint detached leaves require capacity assignment" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("B", 1000, 1000, "OAK", 18),
+    status: Consumed,
+  }
+  let x = {
+    ..@panelsaw.StockItem::new_remnant("X", root, "A", 1, 500, 1000),
+    status: Consumed,
+  }
+  let y = {
+    ..@panelsaw.StockItem::new_remnant("Y", root, "A", 2, 500, 1000),
+    status: Consumed,
+  }
+  let cases : Array[Array[Int32]] = []
+  for a in [200, 250, 300, 400] {
+    for b in [200, 250, 300, 400] {
+      for c in [200, 250, 300, 400] {
+        cases.push([a, b, c])
+      }
+    }
+  }
+  for widths in cases {
+    let items = [root, x, y]
+    for idx, width in widths {
+      let leaf = @panelsaw.StockItem::new_remnant(
+        "L\{idx}",
+        root,
+        "B",
+        1,
+        width,
+        1000,
+      )
+      items.push({ ..leaf, parent_stock_id: Some("M\{idx}"), })
+    }
+    // Independent two-bin oracle: with three individually fitting rectangles
+    // at least one bin contains two; the remaining item fits the other bin.
+    let expected = widths[0] + widths[1] <= 500 ||
+      widths[0] + widths[2] <= 500 ||
+      widths[1] + widths[2] <= 500
+    assert_eq(
+      @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
+      expected,
+    )
+    assert_eq(
+      @panelsaw.validate_inventory_integrity({ items: items.rev(), }).is_empty(),
+      expected,
+    )
+  }
+}
+
+///|
+test "recovered ID cannot rebind a missing historical parent" {
+  let raw = @panelsaw.StockItem::new_board("B", 1000, 500, "OAK", 18)
+  let historical = {
+    ..@panelsaw.StockItem::new_remnant("H", raw, "PRE", 1, 100, 100),
+    origin_board_id: "OLD",
+    parent_stock_id: Some("X-R-B-N2"),
+    status: Consumed,
+  }
+  let opening : @panelsaw.Inventory = { items: [raw, historical], }
+  let order : @panelsaw.BatchOrder = {
+    batch_id: "X",
+    parts: [
+      {
+        part: { id: "P", width: 600, height: 500, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      },
+    ],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (plan, closing) = @panelsaw.plan_batch_with_additions(
+    opening,
+    [],
+    order,
+    NewStockFirst,
+    VerticalFirst,
+  )
+  assert_true(
+    @panelsaw.validate_batch_transition(opening, [], order, plan, closing).is_valid,
+  )
+  let assignment = plan.assignments[0]
+  let rem = assignment.recovered_remnants[0]
+  let malicious = {
+    ..plan,
+    assignments: [
+      { ..assignment, recovered_remnants: [{ ..rem, id: "X-R-B-N2", }], },
+    ],
+  }
+  let result = @panelsaw.validate_batch_transition(
+    opening,
+    [],
+    order,
+    malicious,
+    closing,
+  )
+  assert_false(result.is_valid)
+  assert_eq(result.issues[0].code, DuplicateStockId)
+}

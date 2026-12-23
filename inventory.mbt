@@ -64,6 +64,32 @@ pub fn stock_area(item : StockItem) -> Int64 {
 }
 
 ///|
+// True includes budget exhaustion: only exhaustive failure proves contradiction.
+fn joint_history_fits(
+  groups : Array[(Int64, Array[Int32])],
+  capacities : Array[Int64],
+  index : Int32,
+  budget : Array[Int32],
+) -> Bool {
+  if index == groups.length() || budget[0] <= 0 {
+    return true
+  }
+  budget[0] = budget[0] - 1
+  let (area, candidates) = groups[index]
+  for candidate in candidates {
+    if capacities[candidate] >= area {
+      capacities[candidate] = capacities[candidate] - area
+      let fits = joint_history_fits(groups, capacities, index + 1, budget)
+      capacities[candidate] = capacities[candidate] + area
+      if fits {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
 /// Construct a new raw stock board item ready to be added to inventory.
 pub fn StockItem::new_board(
   id : String,
@@ -1294,6 +1320,7 @@ pub fn validate_inventory_integrity(
           }
           let excluded : Map[String, Bool] = Map([])
           let forced_ancestor : Map[String, String] = Map([])
+          let eligible_ancestors : Map[String, Array[Int32]] = Map([])
           let mut largest_group = 0L
           // Each missing-parent group must descend through one already-known
           // consumed node, occupying space outside that node's direct children.
@@ -1335,6 +1362,7 @@ pub fn validate_inventory_integrity(
             }
             free_nodes.push((node, remaining))
           }
+          free_nodes.sort_by(fn(a, b) { a.0.id.compare(b.0.id) })
           for pid, children in direct_children {
             if by_id.contains(pid) ||
               children.length() == 0 ||
@@ -1350,7 +1378,9 @@ pub fn validate_inventory_integrity(
             }
             let mut fit_count = 0
             let mut sole_ancestor = ""
-            for (node, remaining) in free_nodes {
+            let eligible : Array[Int32] = []
+            for index, entry in free_nodes {
+              let (node, remaining) = entry
               if group_area > remaining {
                 continue
               }
@@ -1363,8 +1393,10 @@ pub fn validate_inventory_integrity(
               if dimensions_fit {
                 fit_count = fit_count + 1
                 sole_ancestor = node.id
+                eligible.push(index)
               }
             }
+            eligible_ancestors[pid] = eligible
             if fit_count == 1 {
               forced_ancestor[pid] = sole_ancestor
             }
@@ -1410,6 +1442,7 @@ pub fn validate_inventory_integrity(
           // exclusive across such groups; never sum historical generations.
           let mut excluded_live = 0L
           let forced_live : Map[String, Int64] = Map([])
+          let detached_live : Map[String, Int64] = Map([])
           for item in inventory.items {
             if item.kind != ReusableRemnant ||
               item.status != Available ||
@@ -1423,6 +1456,16 @@ pub fn validate_inventory_integrity(
                 break
               }
               visited[pid] = true
+              if eligible_ancestors.contains(pid) {
+                match
+                  checked_add_i64(
+                    detached_live.get(pid).unwrap_or(0L),
+                    stock_area(item),
+                  ) {
+                  Some(next) => detached_live[pid] = next
+                  None => bound_overflow = true
+                }
+              }
               match forced_ancestor.get(pid) {
                 Some(ancestor_id) =>
                   match
@@ -1446,6 +1489,31 @@ pub fn validate_inventory_integrity(
                 Some(parent) => cur = parent.parent_stock_id
                 None => break
               }
+            }
+          }
+          let named_groups : Array[(String, Int64, Array[Int32])] = []
+          for pid, area in detached_live {
+            named_groups.push(
+              (pid, area, eligible_ancestors.get(pid).unwrap_or([])),
+            )
+          }
+          named_groups.sort_by(fn(a, b) { a.0.compare(b.0) })
+          let groups = named_groups.map(fn(entry) { (entry.1, entry.2) })
+          if groups.length() <= 20 && !bound_overflow {
+            let capacities = free_nodes.map(fn(entry) { entry.1 })
+            let budget = [10000]
+            if !joint_history_fits(groups, capacities, 0, budget) {
+              issues.push(
+                make_batch_issue(
+                  ParentChildrenAreaExceeded,
+                  "joint placement of disjoint available missing-parent groups",
+                  "all eligible residual capacity assignments exhausted",
+                  "Available disconnected groups cannot jointly fit connected ancestor capacities.",
+                  batch_id~,
+                  stock_id=Some(root_id),
+                  board_id=Some(root_id),
+                ),
+              )
             }
           }
           for (node, remaining) in free_nodes {

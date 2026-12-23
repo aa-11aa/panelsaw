@@ -396,6 +396,7 @@ fn run_check(opts : CliOpts) -> Unit {
               recomputed_stats: None,
               area_balance_error: 0L,
             },
+            validation_scope="order_input_only",
           )
           match
             write_output_safe(
@@ -423,6 +424,7 @@ fn run_check(opts : CliOpts) -> Unit {
               recomputed_stats: None,
               area_balance_error: 0L,
             },
+            validation_scope="order_input_only",
           )
           match
             write_output_safe(
@@ -1130,6 +1132,12 @@ fn run_batch(opts : CliOpts) -> Unit {
 
   let working = doc.initial_inventory.clone()
   let recs : Array[@lib.BatchRecord] = []
+  let reserved_future_ids : Array[String] = []
+  for b in doc.batches {
+    for stock in b.added_new_boards {
+      reserved_future_ids.push(stock.id)
+    }
+  }
   let mut all_complete = true
   for b in doc.batches {
     let (plan, closing) = @lib.plan_batch_with_additions(
@@ -1138,6 +1146,7 @@ fn run_batch(opts : CliOpts) -> Unit {
       b.order,
       opts.stock_strategy,
       opts.cut_strategy,
+      reserved_future_ids~,
     )
     if plan.status != Complete {
       all_complete = false

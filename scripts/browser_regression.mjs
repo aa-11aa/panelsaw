@@ -84,7 +84,7 @@ async function waitForJson(url, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(3000) });
       if (r.ok) return await r.json();
     } catch (_) {}
     await new Promise((r) => setTimeout(r, 150));
@@ -99,6 +99,10 @@ class CdpClient {
     this.pending = new Map();
     this.exceptions = [];
     this.consoleErrors = [];
+    ws.addEventListener("close", () => {
+      for (const pending of this.pending.values()) pending.reject(new Error("CDP disconnected"));
+      this.pending.clear();
+    });
     ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.id && this.pending.has(msg.id)) {
@@ -116,8 +120,9 @@ class CdpClient {
   send(method, params = {}) {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
-      this.pending.set(id, { resolve, reject });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("CDP request timed out: " + method)); }, 30000);
+      this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+      try { this.ws.send(JSON.stringify({ id, method, params })); } catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
     });
   }
   async evalExpr(expression) {
@@ -174,8 +179,9 @@ try {
 
   const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((res, rej) => {
-    ws.addEventListener("open", res, { once: true });
-    ws.addEventListener("error", rej, { once: true });
+    const timer = setTimeout(() => { ws.close(); rej(new Error("CDP connection timed out")); }, 15000);
+    ws.addEventListener("open", () => { clearTimeout(timer); res(); }, { once: true });
+    ws.addEventListener("error", error => { clearTimeout(timer); rej(error); }, { once: true });
   });
   cdp = new CdpClient(ws);
   await cdp.send("Page.enable");

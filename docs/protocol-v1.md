@@ -29,7 +29,7 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
 - **Encoding & Raw-Byte Limits**:
   - **Strict UTF-8**: CLI reads raw bytes and decodes via fatal UTF-8 (`TextDecoder("utf-8", { fatal: true, ignoreBOM: true })`). Invalid byte sequences (`0xFF`, truncated multi-byte sequences, invalid continuation bytes, overlong encodings) are rejected with `INVALID_UTF8` (exit code `1`) — never silently replaced with `U+FFFD`. Valid UTF-8 encoded `U+FFFD` (`EF BF BD`) and valid Chinese text are preserved verbatim.
   - **UTF-8 BOM Policy**: Leading UTF-8 BOM (`EF BB BF`) is explicitly rejected (`UTF8_BOM_NOT_ALLOWED`, per RFC 8259 §8.1) rather than silently stripped.
-  - **Unified File Size Limit**: `4_194_304` raw bytes (4 MiB) enforced at CLI file read (`FILE_TOO_LARGE`) and `MAX_JSON_CHARS = 4_194_304` at the protocol parser (`InputTooLarge`).
+  - **Independent Input Limits**: CLI/browser file input is capped at 4,194,304 raw bytes (4 MiB). The protocol parser independently caps `src.length()` at 4,194,304 (`InputTooLarge`).
   - `MAX_JSON_DEPTH = 64` → `NestingTooDeep`
   - `MAX_JSON_ARRAY_LEN = 20_000` → `ArrayTooLarge`
   - `MAX_JSON_OBJECT_FIELDS = 20_000` → `ObjectTooLarge`
@@ -44,6 +44,7 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
 - **Validation Conclusion & Authority Scope**:
   - `validation_report.conclusion_scope` explicitly distinguishes `"plan_valid"` from `"plan_unexecutable_order_feasibility_unproven"`, ensuring an unexecutable plan is never mislabeled as proving the entire order infeasible.
   - CLI `check` reports the actual `target_kind` (`single_board_order`, `multi_board_order`, or `cross_batch_order`). For a decoded order it emits `order_input_valid_feasibility_unproven` or `order_input_invalid_feasibility_unproven`; preflight checks do not establish a cutting plan or order feasibility. Protocol decoding errors remain protocol errors.
+  - `check` uses `validation_scope="order_input_only"`. Browser cross-batch reports use `ledger_internal_self_consistency_only`. Aborted snapshots include a failed attempt and cannot serve as successful ledgers. The legacy `executed_batch_count` counts attempted batches, including the failed batch; `skipped_batch_ids` lists unattempted batches. Delivered/unplaced statistics describe attempted batches only.
   - `validation_report.validation_scope` (on batch/ledger reports) explicitly distinguishes `"external_authoritative_order"` (`batch --input orders.json --plan ledger.json`, which checks initial inventory, batch order/IDs, added boards, parts, rules, recovery, and replays against the external order) from `"ledger_internal_self_consistency_only"` (`batch --plan ledger.json` alone).
 
 ## 4. Enumerations & Optional Defaults
@@ -76,3 +77,5 @@ Historical inventory with missing parents is accepted when the available constra
 - **Remnant reuse rate** (`remnant_reuse_rate`):
   `consumed_opening_remnant_area / opening_available_remnant_area`. Only remnants already `available` in the opening inventory snapshot are counted in the numerator and denominator; newly generated remnants within the same batch window are excluded. Returns `null` when `opening_available_remnant_area == 0`.
 - **Strategy Ranking**: Strictly uses the Phase 2 `BusinessScore` order: `delivered_part_count` desc → `consumed_new_board_area` asc → `scrap_area` asc → `kerf_loss` asc → `total_cuts` asc → stable `strategy_id` asc.
+
+Recovered remnant IDs must be fresh relative to all admitted stock IDs and historical parent/origin references, even if no entity exists for a historical reference. Sequential planning additionally reserves all declared future new-board IDs. Each assignment claims exactly its delivered finished parts; partial delivery is expressed at batch level. For disconnected history, a bounded joint capacity search checks mutually exclusive currently available leaf groups (at most 20 groups and 10,000 search states). Exhaustion of the budget leaves joint feasibility unresolved; it does not prove impossibility.

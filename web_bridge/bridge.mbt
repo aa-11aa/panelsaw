@@ -248,6 +248,12 @@ fn run_cross_batch_detail(
   ss : @panelsaw.StockSelectionStrategy,
   cs : @panelsaw.PlanStrategy,
 ) -> @protocol.JsonVal {
+  let reserved_future_ids : Array[String] = []
+  for b in doc.batches {
+    for stock in b.added_new_boards {
+      reserved_future_ids.push(stock.id)
+    }
+  }
   let working = doc.initial_inventory.clone()
   let recs : Array[@panelsaw.BatchRecord] = []
   let batch_replays : Array[@protocol.JsonVal] = []
@@ -266,6 +272,7 @@ fn run_cross_batch_detail(
       b.order,
       ss,
       cs,
+      reserved_future_ids~,
     )
     let mrep = @replay.build_multi_board_replay(
       opening_snap,
@@ -329,7 +336,7 @@ fn run_cross_batch_detail(
       @protocol.encode_batch_validation_report(
         "cross_batch_ledger",
         seq_val,
-        validation_scope="external_authoritative_order",
+        validation_scope="ledger_internal_self_consistency_only",
       ),
     ),
     (

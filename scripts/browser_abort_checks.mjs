@@ -32,7 +32,11 @@ export async function checkAbortViews({ cdp, click, fresh, uploadText, examples,
   }
 
   async function verify(label, { aborted, board, steps, batch = 0 }) {
-    const ui = await view();
+    let ui = await view();
+    for (let i = 0; i < 100 && (ui.board !== board || ui.svg !== board || ui.step !== `Step ${steps} / ${steps}`); i++) {
+      await sleep(50);
+      ui = await view();
+    }
     assert.equal(ui.board, board, label);
     assert.equal(ui.svg, board, label);
     assert.equal(ui.step, `Step ${steps} / ${steps}`, label);

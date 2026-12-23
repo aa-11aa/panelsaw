@@ -54,14 +54,21 @@ function startServer() {
 async function waitJson(url, timeoutMs = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    try { const r = await fetch(url); if (r.ok) return await r.json(); } catch (_) {}
+    try { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); if (r.ok) return await r.json(); } catch (_) {}
     await new Promise((r) => setTimeout(r, 150));
   }
   throw new Error(`Timed out waiting for ${url}`);
 }
 class Cdp {
   constructor(ws) { this.ws = ws; this.nextId = 1; this.pending = new Map(); this.exceptions = []; this.consoleErrors = []; ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && this.pending.has(m.id)) { const p = this.pending.get(m.id); this.pending.delete(m.id); m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result); } else if (m.method === "Runtime.exceptionThrown") this.exceptions.push(m.params.exceptionDetails?.text || "exception"); else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") this.consoleErrors.push((m.params.args || []).map((a) => a.value ?? a.description).join(" ")); }); }
-  send(method, params = {}) { return new Promise((resolve, reject) => { const id = this.nextId++; this.pending.set(id, { resolve, reject }); this.ws.send(JSON.stringify({ id, method, params })); }); }
+  send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++;
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("CDP request timed out: " + method)); }, 30000);
+      this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+      try { this.ws.send(JSON.stringify({ id, method, params })); } catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
+    });
+  }
   async ev(expr) { const r = await this.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error("Eval exception: " + r.exceptionDetails.text + " " + (r.exceptionDetails.exception?.description || "")); return r.result?.value; }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -172,8 +179,16 @@ try {
   const target = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
   assert.ok(target, "No CDP page target");
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.addEventListener("open", res, { once: true }); ws.addEventListener("error", rej, { once: true }); });
+  await new Promise((res, rej) => {
+    const timer = setTimeout(() => { ws.close(); rej(new Error("CDP connection timed out")); }, 15000);
+    ws.addEventListener("open", () => { clearTimeout(timer); res(); }, { once: true });
+    ws.addEventListener("error", error => { clearTimeout(timer); rej(error); }, { once: true });
+  });
   cdp = new Cdp(ws);
+  ws.addEventListener("close", () => {
+    for (const pending of cdp.pending.values()) pending.reject(new Error("CDP disconnected"));
+    cdp.pending.clear();
+  });
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });

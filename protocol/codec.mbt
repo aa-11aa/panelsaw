@@ -2975,14 +2975,18 @@ pub fn encode_single_validation_report(
   } else {
     "plan_unexecutable_order_feasibility_unproven"
   }
-  JObject([
+  let fields = [
     ("schema_version", encode_i32(SCHEMA_VERSION)),
     ("kind", JString("validation_report")),
     ("target_kind", JString(target_kind)),
     ("is_valid", JBool(res.is_valid)),
     ("conclusion_scope", JString(scope)),
     ("result", encode_validation_result(res)),
-  ])
+  ]
+  if target_kind == "single_board_order" {
+    fields.push(("validation_scope", JString("order_input_only")))
+  }
+  JObject(fields)
 }
 
 ///|
@@ -3293,6 +3297,12 @@ pub fn compare_cross_batch_strategies(
   doc : CrossBatchOrderDoc,
   cut_strategy : @panelsaw.PlanStrategy,
 ) -> CrossBatchComparisonResult {
+  let reserved_future_ids : Array[String] = []
+  for b in doc.batches {
+    for stock in b.added_new_boards {
+      reserved_future_ids.push(stock.id)
+    }
+  }
   let seen_batches : Map[String, Bool] = Map([])
   for b in doc.batches {
     if seen_batches.contains(b.order.batch_id) {
@@ -3352,6 +3362,7 @@ pub fn compare_cross_batch_strategies(
         b.order,
         ss,
         cut_strategy,
+        reserved_future_ids~,
       )
       let st = plan.stats
       tot_delivered_cnt = tot_delivered_cnt + st.delivered_part_count

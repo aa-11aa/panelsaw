@@ -46,6 +46,22 @@ test "duplicate batch identifier is rejected before comparison or JSON execution
 }
 
 ///|
+test "future explicitly named board does not collide with generated remnant" {
+  let raw = @panelsaw.StockItem::new_board("B1", 1000, 500, "OAK", 18)
+  let future = @panelsaw.StockItem::new_board("X-R-B1-N2", 1000, 500, "OAK", 18)
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: { items: [raw], },
+    batches: [input_step("X", 600, []), input_step("Y", 300, [future])],
+  }
+  let cmp = @protocol.compare_cross_batch_strategies(doc, VerticalFirst)
+  for row in cmp.rows {
+    assert_true(row.is_valid)
+    assert_false(row.aborted)
+    assert_eq(row.delivered_part_count, 2)
+  }
+}
+
+///|
 test "rejected duplicate cannot change external area of earlier additions" {
   for used in [true, false] {
     for duplicate in [true, false] {

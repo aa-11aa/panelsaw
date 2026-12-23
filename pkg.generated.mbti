@@ -84,7 +84,7 @@ pub fn plan_and_validate(Board, CutRules, Array[Part], PlanStrategy) -> (CutPlan
 
 pub fn plan_batch(Inventory, BatchOrder, StockSelectionStrategy, PlanStrategy) -> (MultiBoardPlan, Inventory)
 
-pub fn plan_batch_with_additions(Inventory, Array[StockItem], BatchOrder, StockSelectionStrategy, PlanStrategy) -> (MultiBoardPlan, Inventory)
+pub fn plan_batch_with_additions(Inventory, Array[StockItem], BatchOrder, StockSelectionStrategy, PlanStrategy, reserved_future_ids? : Array[String]) -> (MultiBoardPlan, Inventory)
 
 pub fn plan_cuts(Board, CutRules, Array[Part], PlanStrategy) -> CutPlan
 

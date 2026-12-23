@@ -205,6 +205,15 @@ pub fn validate_batch_transition(
     req_map[op.part.id] = op
   }
   let delivered_parts : Map[String, String] = Map([])
+  let claimed_parts : Map[String, Bool] = Map([])
+  let reserved_ids : Map[String, Bool] = Map([])
+  for _, item in working_map {
+    reserved_ids[item.id] = true
+    reserved_ids[item.origin_board_id] = true
+    if item.parent_stock_id is Some(pid) {
+      reserved_ids[pid] = true
+    }
+  }
 
   let mut consumed_new_area = 0L
   let mut consumed_rem_area = 0L
@@ -309,7 +318,6 @@ pub fn validate_batch_transition(
 
     // Validate assigned parts exist, are unique across the batch, and match material/thickness.
     let assigned_raw_parts : Array[Part] = []
-    let assigned_set : Map[String, Bool] = Map([])
     for pid in assignment.assigned_part_ids {
       let req_op = match req_map.get(pid) {
         None =>
@@ -327,7 +335,7 @@ pub fn validate_batch_transition(
           ])
         Some(op) => op
       }
-      if assigned_set.contains(pid) || delivered_parts.contains(pid) {
+      if claimed_parts.contains(pid) {
         return fail_batch_validation([
           make_batch_issue(
             DuplicateBatchPartDelivery,
@@ -369,11 +377,24 @@ pub fn validate_batch_transition(
           ),
         ])
       }
-      assigned_set[pid] = true
+      claimed_parts[pid] = true
       assigned_raw_parts.push(req_op.part)
     }
 
     // Invoke Phase 1 independent external-order validator on this board's cut plan.
+    if assignment.cut_plan.status != Complete ||
+      assignment.cut_plan.unplaced_part_ids.length() != 0 {
+      return fail_batch_validation([
+        make_batch_issue(
+          InvalidBatchPlanStatus,
+          "complete sub-plan for exactly assigned parts",
+          format_status(assignment.cut_plan.status),
+          "Board assignment must deliver every part it claims; missing parts belong to the batch-level list.",
+          batch_id=bid,
+          stock_id=Some(sid),
+        ),
+      ])
+    }
     let stock_board : Board = { width: stock.width, height: stock.height, }
     let sub_val = validate_plan_against(
       stock_board,
@@ -761,19 +782,20 @@ pub fn validate_batch_transition(
     }
 
     for rem in assignment.recovered_remnants {
-      if working_map.contains(rem.id) {
+      if reserved_ids.contains(rem.id) {
         return fail_batch_validation([
           make_batch_issue(
             DuplicateStockId,
             "unique recovered remnant id",
             rem.id,
-            "Recovered remnant ID collides with an existing stock ID.",
+            "Recovered remnant ID collides with an existing or historically reserved stock ID.",
             batch_id=bid,
             stock_id=Some(rem.id),
           ),
         ])
       }
       let r_area = stock_area(rem)
+      reserved_ids[rem.id] = true
       working_map[rem.id] = rem
       let nid = match rem.source_node_id {
         Some(n) => n
