@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.1`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.2` local candidate)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.1`; `0.1.0` historical, MIT License)
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.2` local candidate; `0.1.1` published, MIT License). The live demo remains on 0.1.1.
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -31,7 +31,7 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ### Option A: Versioned Module Dependency (`0.1.1`)
 
-Check the version on Mooncakes, then add `"aa-11aa/panelsaw@0.1.1"` to your `moon.mod`. For a local checkout or unpacked archive, use Option B.
+The published version is 0.1.1. Check availability on Mooncakes before adding a version to `moon.mod`. For the local 0.1.2 candidate, use Option B.
 ```
 import { "aa-11aa/panelsaw@0.1.1" }
 ```
@@ -49,10 +49,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.1" }
+import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version; it is not PanelSaw's version. `aa-11aa/panelsaw@0.1.1` is the library version in the local workspace.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.2` is the local candidate library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```
@@ -110,7 +110,7 @@ valid=true err=0 cuts=1 parts_area=498500 kerf=1500
 - **Case A (3-stage vs 2-stage)**: `1000×600`, kerf `3` → 3-stage delivers `3/3` in `6` cuts (`526,100` parts, `9,240` kerf, `64,660` remnant, `0 mm²` error); 2-stage delivers `2/3` (`Partial`, unplaced `[P2]`).
 - **Case B (Cross-Order Remnant Reuse)**: `1000×500` → Order A delivers `600×500` + `397×500` reusable remnant (`198,500`) → Order B reuses that remnant (`0` new board area) to deliver `300×500` + `94×500` scrap (`47,000`). Ledger: `500,000 = 300,000 + 150,000 + 1,500 + 1,500 + 47,000` (`0 mm²` error).
 - **Case E (Cross-Batch 3-Strategy Comparison)**: On this specific 2-batch case, `RemnantFirst` achieves `90.00%` cross-batch utilization (`450,000 / 500,000` external input) vs `45.00%` (`450,000 / 1,000,000`) for `BestFit` and `NewStockFirst`. Case-specific result; not a universal improvement claim.
-- **Batch Suite**: `120` distinct ID-free business scenarios × `2` batches × `3` strategies = `720` runs, `0` replay failures, `0` area-balance failures.
+- **Batch Suite**: `120` distinct ID-free business scenarios × `2` batches × `3` stock strategies (VerticalFirst only) = `720` planning runs: 682 Complete, 20 Partial, 18 NoPlanFound. Independent replay and area accounting passed on all 702 Complete/Partial plans. Partial and NoPlanFound leave order feasibility unproven. The built-in third stage trims excess spans only.
 
 ## Verification Commands (`moonc >= 1.0.0-rc1`, verified on `v1.0.0-rc2`)
 

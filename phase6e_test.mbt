@@ -110,3 +110,35 @@ test "multiple disconnected groups forced into one ancestor share its residual c
     )
   }
 }
+
+///|
+test "sequence validator rejects duplicated empty batch without consuming stock" {
+  let opening = @panelsaw.Inventory::new()
+  let order : @panelsaw.BatchOrder = {
+    batch_id: "EMPTY",
+    parts: [],
+    rules: @panelsaw.CutRules::simple(3, 2),
+    remnant_trim: NoRetrim,
+    recovery: @panelsaw.RecoveryRules::strict(100, 100, 0L),
+  }
+  let (plan, closing) = @panelsaw.plan_batch_with_additions(
+    opening,
+    [],
+    order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let rec : @panelsaw.BatchRecord = {
+    added_new_boards: [],
+    order,
+    plan,
+    closing_inventory: closing,
+  }
+  assert_true(@panelsaw.validate_multi_batch_sequence(opening, []).is_valid)
+  assert_false(@panelsaw.validate_multi_batch_sequence(opening, [rec]).is_valid)
+  let duplicate = @panelsaw.validate_multi_batch_sequence(opening, [rec, rec])
+  assert_false(duplicate.is_valid)
+  assert_eq(duplicate.issues[0].code, InvalidBatchInput)
+  assert_eq(duplicate.issues[0].expected, "unique batch_id within one sequence")
+  assert_eq(duplicate.issues[0].batch_id, Some("EMPTY"))
+}

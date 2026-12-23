@@ -40,8 +40,10 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
   - `cross_batch_ledger` — CLI `batch --plan`, with or without `--input`.
   - These decoders accept any JSON value for the optional summary, including an object with unrecognized keys. Strict JSON syntax, duplicate-key checks, and parser limits still apply throughout the document. All other decoded schema fields retain their existing checks. Independent validation and replay use the actual order, cuts, inventory and ledger data as applicable. The accompanying summary carries no validation authority.
 - **Identifiers**: Unicode `White_Space`-only strings (including ASCII space, `U+00A0`, `U+3000`) are rejected by engine validators; valid Chinese, English, special characters, and internal spaces are preserved verbatim without trimming.
+  - Within one `cross_batch_order` or `cross_batch_ledger`, every `batches[i].order.batch_id` must be unique, including empty batches. Duplicate IDs are rejected at the repeated field with `ValidationError`. Part identifiers remain local to each batch and may recur in later batches.
 - **Validation Conclusion & Authority Scope**:
   - `validation_report.conclusion_scope` explicitly distinguishes `"plan_valid"` from `"plan_unexecutable_order_feasibility_unproven"`, ensuring an unexecutable plan is never mislabeled as proving the entire order infeasible.
+  - CLI `check` reports the actual `target_kind` (`single_board_order`, `multi_board_order`, or `cross_batch_order`). For a decoded order it emits `order_input_valid_feasibility_unproven` or `order_input_invalid_feasibility_unproven`; preflight checks do not establish a cutting plan or order feasibility. Protocol decoding errors remain protocol errors.
   - `validation_report.validation_scope` (on batch/ledger reports) explicitly distinguishes `"external_authoritative_order"` (`batch --input orders.json --plan ledger.json`, which checks initial inventory, batch order/IDs, added boards, parts, rules, recovery, and replays against the external order) from `"ledger_internal_self_consistency_only"` (`batch --plan ledger.json` alone).
 
 ## 4. Enumerations & Optional Defaults
@@ -53,6 +55,7 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
 | `stock_strategy` | `"new-first"`, `"remnant-first"`, `"best-fit"` | required / CLI default `"remnant-first"` |
 | `status` (plan) | `"complete"`, `"partial"`, `"invalid_input"`, `"no_plan_found"` | required |
 | `kind` (stock) | `"new_board"`, `"reusable_remnant"` | required |
+| `is_trimmed` (stock) | `false` for `"new_board"`, `true` for `"reusable_remnant"` | inferred from kind |
 | `status` (stock) | `"available"`, `"consumed"`, `"scrapped"` | `"available"` |
 | `grain` | `"none"`, `"horizontal"`, `"vertical"` | `"none"` |
 | `allow_rotate` | `true`, `false` | `false` |
@@ -61,6 +64,8 @@ Every top-level PanelSaw JSON document MUST be a JSON object carrying:
 | `recovery.allow_swap_dimensions` | `true`, `false` | `false` |
 
 The strategy fields declared in plans and ledger records identify the claimed planning strategy. Independent validation checks the applicable order constraints, cut executability and inventory consistency. It does not establish that the claimed heuristic generated the plan.
+
+Historical inventory with missing parents is accepted when the available constraints are consistent. For a known consumed origin, each missing-parent sibling group must fit the residual area of at least one connected consumed ancestor after subtracting known direct children. The checker also sums currently available leaves forced into the same ancestor and uses provably disjoint root-area lower bounds. Historical consumed ancestors and their descendants can overlap across missing links and are never unconditionally summed. These are necessary conditions; missing cut trees preclude proving geometric realizability. Explicit remnant retrimming is controlled by `remnant_trim.mode`, independently of the stock's `is_trimmed` flag.
 
 ## 5. Quantitative Metrics Definitions (`strategy_comparison`)
 

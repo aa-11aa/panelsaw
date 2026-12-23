@@ -1324,10 +1324,13 @@ pub fn validate_inventory_integrity(
             }
             let mut remaining = stock_area(node)
             for child in direct_children.get(node.id).unwrap_or([]) {
-              remaining = if stock_area(child) > remaining {
+              let area = stock_area(child)
+              // Invalid dimensions are diagnosed separately; never perform
+              // subtraction with a negative area from a malformed history.
+              remaining = if area < 0L || area > remaining {
                 0L
               } else {
-                remaining - stock_area(child)
+                remaining - area
               }
             }
             free_nodes.push((node, remaining))

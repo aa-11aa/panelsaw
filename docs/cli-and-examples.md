@@ -25,6 +25,7 @@ After successful parsing and output writing, the command-specific criteria are:
 ### Safety Guarantees
 
 - Data subcommands write JSON or SVG to stdout (or to the requested output file). Independent validation or incomplete planning may emit a structured report or an SVG marked INVALID and return exit code 2. Usage, I/O, and protocol errors go to stderr. `--help` and `--version` print human-readable text to stdout.
+- `check` identifies the decoded order's actual kind and reports order-input validity with feasibility unproven. `validate` retains plan-level conclusions. The single-board replay JSON downloaded from the web workbench can be supplied directly to `validate --plan` alongside its corresponding order.
 - Existing output files are never overwritten unless `--force` is explicitly passed.
 - Output path pointing to ANY input file (`--input` or `--plan`) is strictly rejected BEFORE writing, **even when `--force` is passed** (resolving relative/absolute paths, Windows case aliases, symlinks/junctions, and hard links).
 - Input files are read as raw bytes (4 MiB limit), reject UTF-8 BOM (`EF BB BF`), and use fatal UTF-8 decoding (rejecting invalid bytes instead of silently substituting `U+FFFD`).

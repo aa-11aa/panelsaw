@@ -2,6 +2,14 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.2 (local candidate)
+
+- Validate missing-parent groups against remaining capacity in connected consumed ancestors. Count only provably disjoint history and available leaves forced into the same ancestor; preserve consistent incomplete history.
+- Reject contradictory stock kind / `is_trimmed` values while retaining explicit remnant retrimming. Require unique batch IDs throughout one cross-batch order or ledger, including empty operations.
+- Single-board web downloads now emit a `single_board_plan` document directly usable by CLI validation. Order preflight reports identify the actual order kind and distinguish order input validity from plan validation.
+- Regression coverage includes 82 MoonBit tests per target, the 432-case independent provenance model, and real browser download validation.
+- Local module and CLI version 0.1.2; protocol v1 is retained. The 720-run synthetic suite uses VerticalFirst only: 682 Complete, 20 Partial, 18 NoPlanFound; 702 plans independently replayed with zero replay or area failures. The built-in third stage is trimming only. Incomplete planning leaves order feasibility unproven.
+
 ## 0.1.1
 
 > Changes relative to 0.1.0. See [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw) for published versions.
@@ -43,4 +51,4 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 ## 0.1.0 — historical baseline
 
-The prior baseline established exact integer 2-/3-stage guillotine planning, independent cut-by-cut replay validation with zero area tolerance, cross-order remnant recovery and reuse, three-strategy comparison, JSON Protocol v1, the Node.js CLI, static SVG rendering and the Wasm browser workbench. It remains the historical version until 0.1.1 is actually published.
+The prior baseline established exact integer 2-/3-stage guillotine planning, independent cut-by-cut replay validation with zero area tolerance, cross-order remnant recovery and reuse, three-strategy comparison, JSON Protocol v1, the Node.js CLI, static SVG rendering and the Wasm browser workbench. 0.1.1 superseded this historical release.

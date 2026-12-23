@@ -521,7 +521,7 @@ function setActiveReplay(replayBody, boardList = [], boardIdx = 0, svgText = "",
   state.activeSvgText = replayBody?.board ? svgText : "";
   state.activeJsonResult = jsonResult;
   document.getElementById("btn-download-svg").disabled = !state.activeSvgText;
-  document.getElementById("btn-download-json").disabled = !jsonResult;
+  document.getElementById("btn-download-json").disabled = state.mode === "replay" ? !jsonResult?.plan : !jsonResult;
   const total = replayBody && replayBody.steps ? replayBody.steps.length : 0;
   state.currentStep = jumpToEnd ? total : 0;
 
@@ -1667,7 +1667,9 @@ function wireStaticEvents() {
   });
   document.getElementById("btn-download-json").addEventListener("click", () => {
     if (!state.activeJsonResult) return;
-    downloadBlob(`panelsaw_${state.mode}_result.json`, JSON.stringify(state.activeJsonResult, null, 2), "application/json;charset=utf-8");
+    const document = state.mode === "replay" ? state.activeJsonResult.plan : state.activeJsonResult;
+    if (!document) return;
+    downloadBlob(`panelsaw_${state.mode}_result.json`, JSON.stringify(document, null, 2), "application/json;charset=utf-8");
   });
 
 // Atomic, validate-before-commit JSON import (never mutates existing valid state on failure)

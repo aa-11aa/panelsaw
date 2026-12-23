@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 export async function checkPartIds({ cdp, click, fresh, uploadText, examples, userDataDir, sleep }) {
   await fresh();
@@ -56,8 +58,18 @@ export async function checkPartIds({ cdp, click, fresh, uploadText, examples, us
   const file = path.join(dest, "panelsaw_replay_result.json");
   for (let i = 0; i < 100 && !fs.existsSync(file); i++) await sleep(50);
   const exported = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.deepEqual(exported, await result());
-  assertIds(exported, edited);
+  assert.deepEqual(exported, (await result()).plan);
+  assert.equal(exported.kind, "single_board_plan");
+  assertIds({ plan: exported, validation: exported.validation }, edited);
+  const editedOrder = structuredClone(order);
+  editedOrder.parts = editedOrder.parts.slice(1);
+  editedOrder.parts.forEach((part, i) => { part.id = edited[i]; });
+  const input = path.join(dest, "order.json");
+  fs.writeFileSync(input, JSON.stringify(editedOrder));
+  const cli = fileURLToPath(new URL("../_build/js/debug/build/cmd/panelsaw/panelsaw.js", import.meta.url));
+  const checked = spawnSync(process.execPath, [cli, "validate", "--input", input, "--plan", file], { encoding: "utf8" });
+  assert.equal(checked.status, 0, checked.stderr || checked.stdout);
+  assert.equal(JSON.parse(checked.stdout).is_valid, true);
 
   await click("#preset-a-3stage");
   await click('[data-del-part="1"]');

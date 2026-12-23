@@ -7,7 +7,7 @@
 
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
-- **MoonBit 模块**：`aa-11aa/panelsaw`（本文版本 `0.1.1`，历史版本 `0.1.0`，许可证 `MIT`）
+- **MoonBit 模块**：`aa-11aa/panelsaw`（本地候选 `0.1.2`，已发布 `0.1.1`，许可证 `MIT`）。在线工作台与公开版本仍为 0.1.1。
 - **版本记录**：[更新日志](CHANGELOG.md) · [Mooncakes 版本列表](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ---
@@ -20,7 +20,7 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 1. **工业 2-stage / 3-stage 分级贯穿直切规划与独立逐刀重放校验**：输出完整切割树（`CutTree`）与有序刀次序列，由独立校验器从外部原始订单出发逐刀重放，严格保证面积守恒误差为 **`0 mm²`**（零浮点容差）。
 2. **跨订单余料回收与全链路追踪**：基于可配置的宽/高/面积阈值（`>=` 严格边界）自动区分可回收余料与废料，追踪 `原板 → 批次 → 叶节点 → 二次切割 → 最终废料` 完整来源链并防止重复领用或虚增面积。
-3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（~411 KiB，零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
+3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
 
 ---
 
@@ -74,7 +74,7 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
   - `RemnantFirst+VerticalFirst`：新板 1 张（外部投入 `500,000 mm²`），复用内部余料 `198,500 mm²`（不重复计入外部投入），交付 `450,000 mm²`，跨批次利用率 **`90.00%`**，误差 `0 mm²`。
   - `BestFit+VerticalFirst` / `NewStockFirst+VerticalFirst`：新板 2 张（外部投入 `1,000,000 mm²`），交付 `450,000 mm²`，跨批次利用率 **`45.00%`**，误差 `0 mm²`。
   - *适用范围说明*：`90% / 45% / 45%` 仅针对上述特定跨批次示例，不代表普遍提升比例，也不预设任一策略永远获胜。
-- **批量确定性对照（`cmd/main`）**：**120 组**无 ID 业务去重场景 × 2 批次 × 3 策略 = **720 次规划**，独立重放失败 **`0`**，面积守恒失败 **`0`**；`RemnantFirst`、`BestFit`、`NewStockFirst` 在不同场景下各有胜负与平局。
+- **批量确定性对照（`cmd/main`）**：**120 组**无 ID 业务去重场景 × 2 批次 × 3 策略（仅先纵切）= **720 次规划**，其中 Complete 682、Partial 20、NoPlanFound 18。对 702 份 Complete/Partial 方案独立重放与面积核算，均无失败。Partial/NoPlanFound 只表示当前启发式未找到完整方案，订单可行性仍未证明；内置规划器第三阶段仅修整。三策略在不同场景下各有胜负与平局。
 - **Case E 的分母与期末库存**：`90.00%` 的分母是 RemnantFirst 实际领用的新板 `500,000 mm²`（`450,000/500,000`）；`45.00%` 的分母是两张新板 `1,000,000 mm²`（`450,000/1,000,000`）。按相同期初库存 `1,000,000 mm²` 计三者都是 45%。RemnantFirst 期末另有未使用完整新板 `500,000 mm²` 和 `47,000 mm²` 废料、可回收余料 0；另两种策略期末有 `547,000 mm²` 可回收余料。90%/45% 不是 50% 的材料成本节约。
 - **BestFit 优先级**：`placed_count` 降序 → `scrap_area` 升序 → `util_bps` 降序 → `loss_area` 升序 → `cut_count` 升序 → 优先 `ReusableRemnant` → `stock.id` 升序；这是局部确定性启发式，不保证全局最优。详见限制说明文档。
 
@@ -98,7 +98,7 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ### 方式 A：通过 MoonBit 模块依赖引入（`0.1.1`）
 
-在 Mooncakes 确认目标版本可用后，在工程的 `moon.mod` 中声明依赖。使用本地源码或解包文件请见方式 B。
+当前已发布版本为 0.1.1；在 Mooncakes 确认目标版本可用后，在工程的 `moon.mod` 中声明依赖。本地候选 0.1.2 使用方式 B。
 
 ```
 import { "aa-11aa/panelsaw@0.1.1" }
@@ -124,10 +124,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.1" }
+import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
-上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.1` 是本地工作区中的库版本。
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.2` 是本地工作区中的候选库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```
@@ -205,7 +205,7 @@ node scripts/serve_web.mjs --port 4173
 
 ### 历史工作台截图
 
-以下五张截图来自较早版本，仅用于说明功能流程。0.1.1 的界面与 Wasm 构建体积已有变化。
+以下五张截图来自较早版本，仅用于说明功能流程。实际界面和 Wasm 构建体积随版本变化。
 
 | 默认工业工作台（Case A 三阶段） | 逐刀切割过程（Step 3 / 6 高亮） |
 |---|---|
