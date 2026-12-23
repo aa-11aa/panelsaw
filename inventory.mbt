@@ -398,6 +398,18 @@ pub fn validate_stock_item(
       ),
     )
   }
+  if item.is_trimmed != (item.kind == ReusableRemnant) {
+    issues.push(
+      make_batch_issue(
+        InvalidStockItem,
+        "NewBoard is_trimmed=false; ReusableRemnant is_trimmed=true",
+        "is_trimmed=\{item.is_trimmed}",
+        "Stock kind and trimmed state disagree.",
+        batch_id~,
+        stock_id=Some(item.id),
+      ),
+    )
+  }
   match item.kind {
     NewBoard => {
       if item.parent_stock_id != None {
@@ -1267,6 +1279,222 @@ pub fn validate_inventory_integrity(
                 }
               }
             }
+          }
+          // A disconnected sibling group requires at least the sum of its
+          // direct children. If no consumed root child can contain the group,
+          // it occupies material outside every already-known root child.
+          let known_children = direct_children.get(root_id).unwrap_or([])
+          let mut known_area = 0L
+          let mut bound_overflow = false
+          for child in known_children {
+            match checked_add_i64(known_area, stock_area(child)) {
+              Some(next) => known_area = next
+              None => bound_overflow = true
+            }
+          }
+          let excluded : Map[String, Bool] = Map([])
+          let forced_ancestor : Map[String, String] = Map([])
+          let mut largest_group = 0L
+          // Each missing-parent group must descend through one already-known
+          // consumed node, occupying space outside that node's direct children.
+          let free_nodes : Array[(StockItem, Int64)] = []
+          for node in inventory.items {
+            if node.status != Consumed || node.origin_board_id != root_id {
+              continue
+            }
+            let mut cur : String? = Some(node.id)
+            let visited : Map[String, Bool] = Map([])
+            let mut connected = false
+            while cur is Some(cid) {
+              if cid == root_id {
+                connected = true
+                break
+              }
+              if visited.contains(cid) {
+                break
+              }
+              visited[cid] = true
+              match by_id.get(cid) {
+                Some(parent) => cur = parent.parent_stock_id
+                None => break
+              }
+            }
+            if !connected {
+              continue
+            }
+            let mut remaining = stock_area(node)
+            for child in direct_children.get(node.id).unwrap_or([]) {
+              remaining = if stock_area(child) > remaining {
+                0L
+              } else {
+                remaining - stock_area(child)
+              }
+            }
+            free_nodes.push((node, remaining))
+          }
+          for pid, children in direct_children {
+            if by_id.contains(pid) ||
+              children.length() == 0 ||
+              children[0].origin_board_id != root_id {
+              continue
+            }
+            let mut group_area = 0L
+            for child in children {
+              match checked_add_i64(group_area, stock_area(child)) {
+                Some(next) => group_area = next
+                None => bound_overflow = true
+              }
+            }
+            let mut fit_count = 0
+            let mut sole_ancestor = ""
+            for (node, remaining) in free_nodes {
+              if group_area > remaining {
+                continue
+              }
+              let mut dimensions_fit = true
+              for child in children {
+                if child.width > node.width || child.height > node.height {
+                  dimensions_fit = false
+                }
+              }
+              if dimensions_fit {
+                fit_count = fit_count + 1
+                sole_ancestor = node.id
+              }
+            }
+            if fit_count == 1 {
+              forced_ancestor[pid] = sole_ancestor
+            }
+            if fit_count == 0 {
+              issues.push(
+                make_batch_issue(
+                  ParentChildrenAreaExceeded,
+                  "missing parent \{pid} fits unused area of a connected consumed ancestor of root \{root_id}",
+                  "direct child area lower bound = \{group_area} mm^2",
+                  "Missing-parent sibling group cannot fit any remaining connected ancestor area.",
+                  batch_id~,
+                  stock_id=Some(pid),
+                  board_id=Some(root_id),
+                ),
+              )
+            }
+            let mut fits = false
+            for ancestor in known_children {
+              if ancestor.status != Consumed ||
+                group_area > stock_area(ancestor) {
+                continue
+              }
+              let mut dimensions_fit = true
+              for child in children {
+                if child.width > ancestor.width ||
+                  child.height > ancestor.height {
+                  dimensions_fit = false
+                }
+              }
+              if dimensions_fit {
+                fits = true
+              }
+            }
+            if !fits {
+              excluded[pid] = true
+              if group_area > largest_group {
+                largest_group = group_area
+              }
+            }
+          }
+          // Different missing-parent groups may be nested through absent
+          // generations. Only currently available leaves are mutually
+          // exclusive across such groups; never sum historical generations.
+          let mut excluded_live = 0L
+          let forced_live : Map[String, Int64] = Map([])
+          for item in inventory.items {
+            if item.kind != ReusableRemnant ||
+              item.status != Available ||
+              item.origin_board_id != root_id {
+              continue
+            }
+            let mut cur = item.parent_stock_id
+            let visited : Map[String, Bool] = Map([])
+            while cur is Some(pid) {
+              if visited.contains(pid) {
+                break
+              }
+              visited[pid] = true
+              match forced_ancestor.get(pid) {
+                Some(ancestor_id) =>
+                  match
+                    checked_add_i64(
+                      forced_live.get(ancestor_id).unwrap_or(0L),
+                      stock_area(item),
+                    ) {
+                    Some(next) => forced_live[ancestor_id] = next
+                    None => bound_overflow = true
+                  }
+                None => ()
+              }
+              if excluded.contains(pid) {
+                match checked_add_i64(excluded_live, stock_area(item)) {
+                  Some(next) => excluded_live = next
+                  None => bound_overflow = true
+                }
+                break
+              }
+              match by_id.get(pid) {
+                Some(parent) => cur = parent.parent_stock_id
+                None => break
+              }
+            }
+          }
+          for (node, remaining) in free_nodes {
+            let forced_area = forced_live.get(node.id).unwrap_or(0L)
+            if forced_area > remaining {
+              issues.push(
+                make_batch_issue(
+                  ParentChildrenAreaExceeded,
+                  "available disconnected descendant area forced into \{node.id} <= \{remaining} mm^2",
+                  "forced available area = \{forced_area} mm^2",
+                  "Available remnants from missing-parent groups exceed their only possible connected ancestor's remaining area.",
+                  batch_id~,
+                  stock_id=Some(node.id),
+                  board_id=Some(root_id),
+                ),
+              )
+            }
+          }
+          let outside = if largest_group > excluded_live {
+            largest_group
+          } else {
+            excluded_live
+          }
+          match checked_add_i64(known_area, outside) {
+            Some(lower_bound) =>
+              if lower_bound > stock_area(root) {
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "provably disjoint history under root \{root_id} <= \{stock_area(root)} mm^2",
+                    "known direct children \{known_area} + excluded branch lower bound \{outside} = \{lower_bound} mm^2",
+                    "Missing-parent branch cannot fit any consumed direct child of the known root and exceeds its remaining area.",
+                    batch_id~,
+                    stock_id=Some(root_id),
+                    board_id=Some(root_id),
+                  ),
+                )
+              }
+            None => bound_overflow = true
+          }
+          if bound_overflow {
+            issues.push(
+              make_batch_issue(
+                ArithmeticOverflow,
+                "historical root lower bound <= \{MAX_SAFE_AREA}",
+                "overflow",
+                "Historical root area lower bound overflowed safe Int64 bounds.",
+                batch_id~,
+                stock_id=Some(root_id),
+                board_id=Some(root_id),
+              ),
+            )
           }
           if !active_overflow {
             let root_area = stock_area(root)

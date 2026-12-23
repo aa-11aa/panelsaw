@@ -68,7 +68,7 @@ pub fn encode_single_board_plan(@panelsaw.CutPlan, validation? : @panelsaw.Valid
 
 pub fn encode_single_board_replay(@replay.CutReplay) -> JsonVal
 
-pub fn encode_single_validation_report(@panelsaw.ValidationResult) -> JsonVal
+pub fn encode_single_validation_report(@panelsaw.ValidationResult, target_kind? : String) -> JsonVal
 
 pub fn encode_strategy_comparison(@panelsaw.Inventory, @panelsaw.StrategyComparisonResult) -> JsonVal
 

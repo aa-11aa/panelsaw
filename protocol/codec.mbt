@@ -2668,6 +2668,7 @@ pub fn decode_cross_batch_order(
     Err(e) => return Err(e)
   }
   let batches : Array[CrossBatchInputItem] = []
+  let seen_batches : Map[String, Bool] = Map([])
   for i = 0; i < b_arr.length(); i = i + 1 {
     let bp = "$.batches[\{i}]"
     let bfs = match
@@ -2700,6 +2701,18 @@ pub fn decode_cross_batch_order(
       Ok(o) => o
       Err(e) => return Err(e)
     }
+    if seen_batches.contains(order.batch_id) {
+      return Err(
+        make_proto_err(
+          ValidationError,
+          "\{bp}.order.batch_id",
+          "unique batch_id within one sequence",
+          order.batch_id,
+          "Duplicate batch ID.",
+        ),
+      )
+    }
+    seen_batches[order.batch_id] = true
     batches.push({ added_new_boards: added, order, })
   }
   Ok({ initial_inventory: init_inv, batches, })
@@ -2870,6 +2883,7 @@ pub fn decode_cross_batch_ledger(
     Err(e) => return Err(e)
   }
   let recs : Array[@panelsaw.BatchRecord] = []
+  let seen_batches : Map[String, Bool] = Map([])
   for i = 0; i < b_arr.length(); i = i + 1 {
     let bp = "$.batches[\{i}]"
     let bfs = match
@@ -2906,6 +2920,18 @@ pub fn decode_cross_batch_ledger(
       Ok(o) => o
       Err(e) => return Err(e)
     }
+    if seen_batches.contains(order.batch_id) {
+      return Err(
+        make_proto_err(
+          ValidationError,
+          "\{bp}.order.batch_id",
+          "unique batch_id within one sequence",
+          order.batch_id,
+          "Duplicate batch ID.",
+        ),
+      )
+    }
+    seen_batches[order.batch_id] = true
     let plan = match
       req_field(bfs, "plan", bp).bind(fn(a) {
         decode_multi_board_plan_body(a, "\{bp}.plan")
@@ -2936,8 +2962,15 @@ pub fn decode_cross_batch_ledger(
 /// claiming an order has no feasible solution.
 pub fn encode_single_validation_report(
   res : @panelsaw.ValidationResult,
+  target_kind~ : String = "single_board_plan",
 ) -> JsonVal {
-  let scope = if res.is_valid {
+  let scope = if target_kind == "single_board_order" {
+    if res.is_valid {
+      "order_input_valid_feasibility_unproven"
+    } else {
+      "order_input_invalid_feasibility_unproven"
+    }
+  } else if res.is_valid {
     "plan_valid"
   } else {
     "plan_unexecutable_order_feasibility_unproven"
@@ -2945,7 +2978,7 @@ pub fn encode_single_validation_report(
   JObject([
     ("schema_version", encode_i32(SCHEMA_VERSION)),
     ("kind", JString("validation_report")),
-    ("target_kind", JString("single_board_plan")),
+    ("target_kind", JString(target_kind)),
     ("is_valid", JBool(res.is_valid)),
     ("conclusion_scope", JString(scope)),
     ("result", encode_validation_result(res)),
@@ -2959,7 +2992,14 @@ pub fn encode_batch_validation_report(
   res : @panelsaw.BatchValidationResult,
   validation_scope~ : String = "external_authoritative_order",
 ) -> JsonVal {
-  let scope = if res.is_valid {
+  let scope = if target_kind == "multi_board_order" ||
+    target_kind == "cross_batch_order" {
+    if res.is_valid {
+      "order_input_valid_feasibility_unproven"
+    } else {
+      "order_input_invalid_feasibility_unproven"
+    }
+  } else if res.is_valid {
     "plan_valid"
   } else {
     "plan_unexecutable_order_feasibility_unproven"
@@ -3253,6 +3293,17 @@ pub fn compare_cross_batch_strategies(
   doc : CrossBatchOrderDoc,
   cut_strategy : @panelsaw.PlanStrategy,
 ) -> CrossBatchComparisonResult {
+  let seen_batches : Map[String, Bool] = Map([])
+  for b in doc.batches {
+    if seen_batches.contains(b.order.batch_id) {
+      return {
+        batch_count: doc.batches.length(),
+        best_strategy_id: None,
+        rows: [],
+      }
+    }
+    seen_batches[b.order.batch_id] = true
+  }
   let stock_strategies : Array[@panelsaw.StockSelectionStrategy] = [
     NewStockFirst,
     RemnantFirst,

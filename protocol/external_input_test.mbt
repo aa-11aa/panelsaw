@@ -24,6 +24,28 @@ fn input_step(
 }
 
 ///|
+test "duplicate batch identifier is rejected before comparison or JSON execution" {
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: @panelsaw.Inventory::new(),
+    batches: [input_step("DUP", 600, []), input_step("DUP", 300, [])],
+  }
+  let decoded = @protocol.decode_cross_batch_order(
+    @protocol.stringify_json(@protocol.encode_cross_batch_order(doc)),
+  )
+  assert_true(decoded is Err(_))
+  let cmp = @protocol.compare_cross_batch_strategies(doc, VerticalFirst)
+  assert_true(cmp.best_strategy_id is None)
+  assert_true(cmp.rows.is_empty())
+  let empty = { ..doc, batches: [], }
+  assert_true(
+    @protocol.decode_cross_batch_order(
+      @protocol.stringify_json(@protocol.encode_cross_batch_order(empty)),
+    )
+    is Ok(_),
+  )
+}
+
+///|
 test "rejected duplicate cannot change external area of earlier additions" {
   for used in [true, false] {
     for duplicate in [true, false] {

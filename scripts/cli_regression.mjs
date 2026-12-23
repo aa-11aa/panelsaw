@@ -266,6 +266,55 @@ try {
     verify([], [x], "ParentStillAvailable", null, [rem]);
   });
 
+  check("check reports order input scope for valid and invalid orders", () => {
+    const paths = ["case_a_3stage_order.json", "case_c_compare_order.json", "case_b_cross_order.json"];
+    for (const name of paths) {
+      const doc = JSON.parse(fs.readFileSync(path.join(repoRoot, "examples", name), "utf8"));
+      const file = path.join(tmpDir, "scope-" + name);
+      for (const valid of [true, false]) {
+        if (!valid) (doc.parts || doc.order?.parts || doc.batches[0].order.parts)[0].width = 0;
+        fs.writeFileSync(file, JSON.stringify(doc));
+        const r = runCli(["check", "--input", file]);
+        assert.equal(r.status, valid ? 0 : 2, r.stderr || r.stdout);
+        const j = JSON.parse(r.stdout);
+        assert.equal(j.target_kind, doc.kind);
+        assert.equal(j.is_valid, valid);
+        assert.equal(j.conclusion_scope, valid ? "order_input_valid_feasibility_unproven" : "order_input_invalid_feasibility_unproven");
+      }
+    }
+  });
+
+  check("duplicate batch IDs reject empty operations and ledgers; part IDs remain batch-local", () => {
+    const order = structuredClone(baseOrderObj);
+    const file = path.join(tmpDir, "duplicate-batch.json");
+    order.batches[1].order.batch_id = order.batches[0].order.batch_id;
+    for (const empty of [false, true]) {
+      if (empty) for (const batch of order.batches) batch.order.parts = [];
+      fs.writeFileSync(file, JSON.stringify(order));
+      for (const command of ["check", "batch", "compare"]) {
+        const r = runCli([command, "--input", file]);
+        assert.equal(r.status, 1, r.stderr || r.stdout);
+        assert.match(r.stderr, /batches\[1\]\.order\.batch_id/);
+      }
+    }
+    const ledger = JSON.parse(fs.readFileSync(ledgerPath, "utf8"));
+    ledger.batches[1].order.batch_id = ledger.batches[0].order.batch_id;
+    const invalidLedger = path.join(tmpDir, "duplicate-ledger.json");
+    fs.writeFileSync(invalidLedger, JSON.stringify(ledger));
+    for (const input of [[], ["--input", "examples/case_b_cross_order.json"]]) {
+      const r = runCli(["batch", "--plan", invalidLedger, ...input]);
+      assert.equal(r.status, 1, r.stderr || r.stdout);
+      assert.match(r.stderr, /batches\[1\]\.order\.batch_id/);
+    }
+    const control = structuredClone(baseOrderObj);
+    control.batches[1].order.parts[0].id = control.batches[0].order.parts[0].id;
+    fs.writeFileSync(file, JSON.stringify(control));
+    for (const command of ["check", "batch", "compare"]) {
+      const r = runCli([command, "--input", file]);
+      assert.equal(r.status, 0, r.stderr || r.stdout);
+    }
+  });
+
   // === 4. True cross-batch 3-strategy compare ===
   check("compare on cross_batch_order computes exact cross-batch utilization without double-counting internal remnants", () => {
     const r = runCli(["compare", "--input", "examples/case_e_cross_batch_compare.json"]);

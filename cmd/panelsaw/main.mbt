@@ -311,12 +311,15 @@ fn run_check(opts : CliOpts) -> Unit {
         Ok(doc) => {
           let issues = @lib.validate_problem(doc.board, doc.rules, doc.parts)
           let ok = issues.length() == 0
-          let report = @protocol.encode_single_validation_report({
-            is_valid: ok,
-            issues,
-            recomputed_stats: None,
-            area_balance_error: 0L,
-          })
+          let report = @protocol.encode_single_validation_report(
+            {
+              is_valid: ok,
+              issues,
+              recomputed_stats: None,
+              area_balance_error: 0L,
+            },
+            target_kind="single_board_order",
+          )
           match
             write_output_safe(
               opts.output,

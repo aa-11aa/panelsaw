@@ -1142,6 +1142,22 @@ pub fn validate_multi_batch_sequence(
   initial_inventory : Inventory,
   batches : Array[BatchRecord],
 ) -> BatchValidationResult {
+  let seen_batches : Map[String, Bool] = Map([])
+  for rec in batches {
+    let bid = rec.order.batch_id
+    if seen_batches.contains(bid) {
+      return fail_batch_validation([
+        make_batch_issue(
+          InvalidBatchInput,
+          "unique batch_id within one sequence",
+          bid,
+          "Sequence contains a duplicate batch ID.",
+          batch_id=Some(bid),
+        ),
+      ])
+    }
+    seen_batches[bid] = true
+  }
   // Validate the opening snapshot even when there are zero batches. Without
   // this guard, an empty sequence skips validate_batch_transition entirely and
   // accepts duplicate/inconsistent initial inventory.
