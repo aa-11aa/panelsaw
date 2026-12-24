@@ -85,20 +85,6 @@ pub fn validate_batch_transition(
     ])
   }
 
-  match plan.status {
-    Complete | Partial => ()
-    InvalidInput | NoPlanFound =>
-      return fail_batch_validation([
-        make_batch_issue(
-          InvalidBatchPlanStatus,
-          "Complete or Partial",
-          format_status(plan.status),
-          "Multi-board plan status does not represent an executable batch plan.",
-          batch_id=bid,
-        ),
-      ])
-  }
-
   // 2. Independently validate opening inventory integrity (duplicates, parent-child double counting,
   //    source uniqueness, dimensions/material/thickness/grain consistency, and lineage cycles).
   let opening_integrity = validate_inventory_integrity(
@@ -200,6 +186,22 @@ pub fn validate_batch_transition(
   }
 
   // 4. Build external order parts lookup map.
+  // Recompute preflight diagnostics from authoritative inputs before rejecting
+  // the plan status. Never read a plan's own input_issues as evidence.
+  match plan.status {
+    Complete | Partial => ()
+    InvalidInput | NoPlanFound =>
+      return fail_batch_validation([
+        make_batch_issue(
+          InvalidBatchPlanStatus,
+          "Complete or Partial",
+          format_status(plan.status),
+          "Multi-board plan status does not represent an executable batch plan.",
+          batch_id=bid,
+        ),
+      ])
+  }
+
   let req_map : Map[String, OrderPart] = Map([])
   for op in order.parts {
     req_map[op.part.id] = op

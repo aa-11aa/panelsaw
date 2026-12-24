@@ -312,3 +312,66 @@ test "unresolved joint history is diagnosed and cannot deliver" {
     assert_eq(closing, opening)
   }
 }
+
+///|
+test "historical footprints add only provably disjoint stock" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("ROOT", 100, 100, "OAK", 18),
+    status: Consumed,
+  }
+  let cases : Array[(Int32, Int32, Int32, @panelsaw.StockStatus, Bool)] = [
+    (40, 70, 100, Available, false),
+    (40, 60, 100, Available, true),
+    (80, 70, 100, Available, true),
+    (60, 100, 60, Consumed, false),
+  ]
+  for (width, other_width, other_height, status, expected) in cases {
+    let a = {
+      ..@panelsaw.StockItem::new_remnant("A", root, "A", 1, width, 100),
+      status: Consumed,
+      parent_stock_id: Some("MA"),
+    }
+    let b = {
+      ..@panelsaw.StockItem::new_remnant(
+        "B", root, "B", 1, other_width, other_height,
+      ),
+      status,
+      parent_stock_id: Some("MB"),
+    }
+    for items in [[root, a, b], [b, a, root]] {
+      let issues = @panelsaw.validate_inventory_integrity({ items, })
+      assert_eq(issues.is_empty(), expected)
+      if !expected {
+        assert_eq(issues[0].code, ParentChildrenAreaExceeded)
+      }
+    }
+  }
+  // Root area can hold all three footprints. Only one connected slot can
+  // contain the detached pair, whose areas cannot overlap.
+  let wide = { ..root, width: 200, }
+  let left = {
+    ..@panelsaw.StockItem::new_remnant("LEFT", wide, "CUT", 1, 100, 100),
+    status: Consumed,
+  }
+  let right = {
+    ..@panelsaw.StockItem::new_remnant("RIGHT", wide, "CUT", 2, 100, 100),
+    status: Consumed,
+  }
+  let known = @panelsaw.StockItem::new_remnant(
+    "KNOWN", right, "NEXT", 1, 50, 100,
+  )
+  let a = {
+    ..@panelsaw.StockItem::new_remnant("A", wide, "A", 1, 60, 100),
+    status: Consumed,
+    parent_stock_id: Some("MA"),
+  }
+  let b = {
+    ..@panelsaw.StockItem::new_remnant("B", wide, "B", 1, 70, 100),
+    parent_stock_id: Some("MB"),
+  }
+  let items = [wide, left, right, known, a, b]
+  assert_eq(
+    @panelsaw.validate_inventory_integrity({ items, })[0].code,
+    ParentChildrenAreaExceeded,
+  )
+}

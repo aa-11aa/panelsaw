@@ -81,6 +81,24 @@ test "protocol: single-board order and plan round-trip with Unicode and special 
   )
   assert_true(reval.is_valid)
   assert_eq(reval.area_balance_error, 0L)
+
+  let bad_board : @panelsaw.Board = { ..doc.board, width: 0, }
+  let (invalid_plan, invalid_validation) = @panelsaw.plan_and_validate(
+    bad_board,
+    doc.rules,
+    doc.parts,
+    VerticalFirst,
+  )
+  assert_false(invalid_plan.input_issues.is_empty())
+  let projected = @protocol.decode_single_board_plan(
+    @protocol.stringify_json(
+      @protocol.encode_single_board_plan(
+        invalid_plan,
+        validation=Some(invalid_validation),
+      ),
+    ),
+  ).unwrap()
+  assert_true(projected.input_issues.is_empty())
 }
 
 ///|
@@ -137,6 +155,41 @@ test "protocol: multi-board order, plan, and cross-batch ledger round-trip" {
   let (dec_plan, dec_close) = @protocol.decode_multi_board_plan(mp_json).unwrap()
   assert_eq(dec_plan, plan_a)
   assert_eq(dec_close, close_a)
+
+  let raw = inv.items[0]
+  let rem = @panelsaw.StockItem::new_remnant(
+    "OLD-REM", raw, "PAST", 2, 300, 500,
+  )
+  let invalid_opening : @panelsaw.Inventory = { items: [raw, rem], }
+  let (invalid, closing) = @panelsaw.plan_batch(
+    invalid_opening,
+    order_a,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  assert_eq(invalid.input_issues[0].code, ParentStillAvailable)
+  let (projected, projected_closing) = @protocol.decode_multi_board_plan(
+    @protocol.stringify_json(
+      @protocol.encode_multi_board_plan(invalid, closing),
+    ),
+  ).unwrap()
+  assert_true(projected.input_issues.is_empty())
+  let revalidated = @panelsaw.validate_batch_transition(
+    invalid_opening,
+    [],
+    order_a,
+    projected,
+    projected_closing,
+  )
+  assert_eq(revalidated.issues[0].code, ParentStillAvailable)
+  let external = @panelsaw.validate_batch_transition(
+    inv,
+    [],
+    order_a,
+    invalid,
+    closing,
+  )
+  assert_eq(external.issues[0].code, InvalidBatchPlanStatus)
 
   // Cross-batch ledger round-trip
   let ledger_json = @protocol.stringify_json(

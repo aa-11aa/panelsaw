@@ -176,6 +176,100 @@ fn check_joint_history_capacity(
 }
 
 ///|
+priv struct HistoricalFootprint {
+  id : String
+  area : Int64
+  width : Int32
+  height : Int32
+  carrier_area : Int64
+  carrier_width : Int32
+  carrier_height : Int32
+  slot : Int32?
+}
+
+///|
+fn HistoricalFootprint::can_carry(
+  self : HistoricalFootprint,
+  area : Int64,
+  width : Int32,
+  height : Int32,
+) -> Bool {
+  area <= self.carrier_area &&
+  width <= self.carrier_width &&
+  height <= self.carrier_height
+}
+
+///|
+// For two missing parents, overlap requires the lower parent's group to
+// descend from one consumed child of the higher parent. Independent maxima
+// deliberately overestimate which descendants a group could contain.
+fn historical_footprint_conflict(
+  groups : Array[HistoricalFootprint],
+  consumed : Array[HistoricalFootprint],
+  leaves : Array[(StockItem, String?, Int32?)],
+  capacities : Array[Int64],
+  root_area : Int64,
+) -> (String, String)? {
+  let order = fn(a : HistoricalFootprint, b : HistoricalFootprint) {
+    if a.area == b.area {
+      a.id.compare(b.id)
+    } else {
+      b.area.compare(a.area)
+    }
+  }
+  groups.sort_by(order)
+  consumed.sort_by(order)
+  // Extra lower bounds are deliberately limited to the largest anchors.
+  // The already-required linear and joint live-capacity checks still run.
+  for anchors in [groups, consumed] {
+    for i = 0; i < anchors.length() && i < 128; i = i + 1 {
+      let a = anchors[i]
+      let mut remaining_root = root_area - a.area
+      let mut remaining_slot = match a.slot {
+        Some(s) => capacities[s] - a.area
+        None => root_area
+      }
+      for (leaf, own_group, slot) in leaves {
+        let area = stock_area(leaf)
+        if own_group == Some(a.id) ||
+          area <= 0L ||
+          a.can_carry(area, leaf.width, leaf.height) {
+          continue
+        }
+        if area > remaining_root {
+          return Some((a.id, leaf.id))
+        }
+        remaining_root = remaining_root - area
+        if a.slot is Some(_) && a.slot == slot {
+          if area > remaining_slot {
+            return Some((a.id, leaf.id))
+          }
+          remaining_slot = remaining_slot - area
+        }
+      }
+    }
+  }
+  for i = 0; i < groups.length() && i < 128; i = i + 1 {
+    let a = groups[i]
+    for j = i + 1; j < groups.length(); j = j + 1 {
+      let b = groups[j]
+      if a.can_carry(b.area, b.width, b.height) ||
+        b.can_carry(a.area, a.width, a.height) {
+        continue
+      }
+      let limit = match a.slot {
+        Some(s) if a.slot == b.slot => capacities[s]
+        _ => root_area
+      }
+      if b.area > limit - a.area {
+        return Some((a.id, b.id))
+      }
+    }
+  }
+  None
+}
+
+///|
 /// Construct a new raw stock board item ready to be added to inventory.
 pub fn StockItem::new_board(
   id : String,
@@ -1407,6 +1501,7 @@ pub fn validate_inventory_integrity(
           let excluded : Map[String, Bool] = Map([])
           let forced_ancestor : Map[String, String] = Map([])
           let eligible_ancestors : Map[String, Array[Int32]] = Map([])
+          let footprints : Array[HistoricalFootprint] = []
           let mut largest_group = 0L
           // Each missing-parent group must descend through one already-known
           // consumed node, occupying space outside that node's direct children.
@@ -1456,8 +1551,21 @@ pub fn validate_inventory_integrity(
               continue
             }
             let mut group_area = 0L
+            let mut width = 0
+            let mut height = 0
+            let mut carrier_area = 0L
+            let mut carrier_width = 0
+            let mut carrier_height = 0
             for child in children {
-              match checked_add_i64(group_area, stock_area(child)) {
+              let area = stock_area(child)
+              width = width.max(child.width)
+              height = height.max(child.height)
+              if child.status == Consumed {
+                carrier_area = carrier_area.max(area)
+                carrier_width = carrier_width.max(child.width)
+                carrier_height = carrier_height.max(child.height)
+              }
+              match checked_add_i64(group_area, area) {
                 Some(next) => group_area = next
                 None => bound_overflow = true
               }
@@ -1483,6 +1591,20 @@ pub fn validate_inventory_integrity(
               }
             }
             eligible_ancestors[pid] = eligible
+            footprints.push({
+              id: pid,
+              area: group_area,
+              width,
+              height,
+              carrier_area,
+              carrier_width,
+              carrier_height,
+              slot: if fit_count == 1 {
+                Some(eligible[0])
+              } else {
+                None
+              },
+            })
             if fit_count == 1 {
               forced_ancestor[pid] = sole_ancestor
             }
@@ -1529,6 +1651,7 @@ pub fn validate_inventory_integrity(
           let mut excluded_live = 0L
           let forced_live : Map[String, Int64] = Map([])
           let detached_live : Map[String, Int64] = Map([])
+          let live_leaves : Array[(StockItem, String?, Int32?)] = []
           for item in inventory.items {
             if item.kind != ReusableRemnant ||
               item.status != Available ||
@@ -1536,13 +1659,19 @@ pub fn validate_inventory_integrity(
               continue
             }
             let mut cur = item.parent_stock_id
+            let mut missing_group = None
+            let mut leaf_slot = None
             let visited : Map[String, Bool] = Map([])
             while cur is Some(pid) {
               if visited.contains(pid) {
                 break
               }
               visited[pid] = true
-              if eligible_ancestors.contains(pid) {
+              if eligible_ancestors.get(pid) is Some(slots) {
+                missing_group = Some(pid)
+                if slots.length() == 1 {
+                  leaf_slot = Some(slots[0])
+                }
                 match
                   checked_add_i64(
                     detached_live.get(pid).unwrap_or(0L),
@@ -1576,6 +1705,7 @@ pub fn validate_inventory_integrity(
                 None => break
               }
             }
+            live_leaves.push((item, missing_group, leaf_slot))
           }
           let named_groups : Array[(String, Int64, Array[Int32])] = []
           for pid, area in detached_live {
@@ -1595,6 +1725,57 @@ pub fn validate_inventory_integrity(
           let groups = named_groups.map(fn(entry) { (entry.1, entry.2) })
           if !bound_overflow {
             let capacities = free_nodes.map(fn(entry) { entry.1 })
+            let consumed : Array[HistoricalFootprint] = []
+            for item in inventory.items {
+              if item.kind != ReusableRemnant ||
+                item.status != Consumed ||
+                item.origin_board_id != root_id {
+                continue
+              }
+              let slot = match item.parent_stock_id {
+                Some(pid) =>
+                  match eligible_ancestors.get(pid) {
+                    Some(slots) if slots.length() == 1 => Some(slots[0])
+                    _ => None
+                  }
+                None => None
+              }
+              let area = stock_area(item)
+              if area > 0L {
+                consumed.push({
+                  id: item.id,
+                  area,
+                  width: item.width,
+                  height: item.height,
+                  carrier_area: area,
+                  carrier_width: item.width,
+                  carrier_height: item.height,
+                  slot,
+                })
+              }
+            }
+            match
+              historical_footprint_conflict(
+                footprints,
+                consumed,
+                live_leaves,
+                capacities,
+                stock_area(root),
+              ) {
+              Some((first, second)) =>
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "provably disjoint historical footprints fit connected residual capacity",
+                    "incompatible history at \{first} and \{second}",
+                    "Mutually exclusive historical stock and current leaves or another missing-parent group exceed their known capacity.",
+                    batch_id~,
+                    stock_id=Some(first),
+                    board_id=Some(root_id),
+                  ),
+                )
+              None => ()
+            }
             match check_joint_history_capacity(groups, capacities) {
               Fits => ()
               Impossible =>

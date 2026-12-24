@@ -100,6 +100,12 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 当前已发布版本为 0.1.1；在 Mooncakes 确认目标版本可用后，在工程的 `moon.mod` 中声明依赖。本地候选 0.1.2 使用方式 B。
 
+```sh
+moon add aa-11aa/panelsaw@0.1.1
+```
+
+对应的 `moon.mod` 依赖声明为：
+
 ```
 import { "aa-11aa/panelsaw@0.1.1" }
 ```

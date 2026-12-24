@@ -4,6 +4,7 @@
 // plus live parameter perturbations and Case E early-abort (P1=3000).
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -145,6 +146,40 @@ check("Wasm live perturbations: kerf 3->5 and part size drive real engine output
   modP.parts[0].width = 500;
   const r3 = callWasm(1, modP);
   assert.notEqual(r1.plan.plan.stats.parts_area, r3.plan.plan.stats.parts_area);
+});
+
+check("invalid multi-board planning preserves recomputed preflight diagnostics", () => {
+  const order = JSON.parse(fs.readFileSync(path.join(repoRoot, "examples/case_c_compare_order.json"), "utf8"));
+  const [parent] = order.opening_inventory;
+  order.opening_inventory.push({
+    ...parent, id: "REM-WITH-AVAILABLE-PARENT", kind: "reusable_remnant",
+    parent_stock_id: parent.id, source_batch_id: "PAST", source_node_id: 2,
+    width: 100, height: 100, is_trimmed: true,
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "panelsaw-preflight-"));
+  const input = path.join(dir, "order.json");
+  fs.writeFileSync(input, JSON.stringify(order));
+  try {
+    const inspected = callCli(["check", "--input", input]);
+    const planned = callCli(["plan", "--input", input]);
+    const wasm = callWasm(4, order);
+    assert.equal(inspected.status, 2);
+    assert.equal(planned.status, 2);
+    assert.equal(wasm.ok, true);
+    const result = JSON.parse(planned.stdout);
+    assert.equal(result.plan.status, "invalid_input");
+    assert.equal(result.validation.issues[0].code, "ParentStillAvailable");
+    assert.deepEqual(wasm.plan, result);
+    assert.equal(wasm.validation.result.issues[0].code, "ParentStillAvailable");
+    const comparison = callWasm(6, order);
+    for (const detail of Object.values(comparison.details)) {
+      assert.equal(detail.plan.validation.issues[0].code, "ParentStillAvailable");
+    }
+    assert.equal(JSON.parse(inspected.stdout).result.issues[0].code, "ParentStillAvailable");
+  } finally {
+    fs.unlinkSync(input);
+    fs.rmdirSync(dir);
+  }
 });
 
 console.log(`ALL_WASM_CLI_PARITY_PASSED=${passed}`);
