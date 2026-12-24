@@ -36,6 +36,8 @@ After successful parsing and output writing, the command-specific criteria are:
 
 ## 2. Reproducible Demo Workflows
 
+An empty `cross_batch_order.batches` array is a valid CLI no-op when the initial inventory passes validation. The browser workbench requires a nonempty sequence with a nonempty parts array per batch. For `remnant_trim.mode = "explicit_retrim"`, supply `trim_left`, `trim_right`, `trim_top`, and `trim_bottom` inside that object, including zero values.
+
 ### Case A: 2-Stage vs 3-Stage Through-Cut (`1000×600`, kerf `3`)
 
 ```bash

@@ -6,7 +6,7 @@
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.2`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.2`, MIT License). Local maintenance uses the same version number. The public package and demo reflect the published build.
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -31,13 +31,13 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ### Option A: Versioned Module Dependency (`0.1.2`)
 
-Run the following command in your project directory. For offline use with a local source tree or extracted archive, see Option B.
+Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.2
+moon add aa-11aa/panelsaw
 ```
 
-The resulting `moon.mod` dependency is:
+To pin the published 0.1.2 release in `moon.mod`:
 ```
 import { "aa-11aa/panelsaw@0.1.2" }
 ```
@@ -58,7 +58,7 @@ version = "0.1.0"
 import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.2` is the library version in the local workspace.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.2` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```

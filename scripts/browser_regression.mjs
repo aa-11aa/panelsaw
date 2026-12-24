@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import { resolveStaticFile } from "./static_file.mjs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -63,10 +64,8 @@ const MIME = {
 function startStaticServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-      const full = path.resolve(distDir, rel);
-      if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      const full = resolveStaticFile(distDir, req.url);
+      if (!full) {
         res.writeHead(404);
         res.end("Not Found");
         return;

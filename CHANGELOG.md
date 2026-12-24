@@ -2,6 +2,11 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## Local maintenance after 0.1.2 (unreleased)
+
+- Historical nesting requires a single recorded consumed child to meet area, width and height together. Joint threshold checks supplement the scalar bounds at the root and within forced residual slots.
+- Static preview and browser test servers use canonical directory containment and listen on IPv4 loopback. Documentation clarifies command-line and browser input differences, explicit retrimming and download formats.
+
 ## 0.1.2
 
 - Validate missing-parent groups against remaining capacity in connected consumed ancestors. Count only provably disjoint history and available leaves forced into the same ancestor; preserve consistent incomplete history.

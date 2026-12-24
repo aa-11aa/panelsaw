@@ -8,6 +8,7 @@ import { checkPartIds } from "./browser_part_id_checks.mjs";
 import { checkAbortViews } from "./browser_abort_checks.mjs";
 import fs from "node:fs";
 import http from "node:http";
+import { resolveStaticFile } from "./static_file.mjs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -40,11 +41,8 @@ const mount = "/panelsaw/";
 function startServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-      if (!urlPath.startsWith(mount)) { res.writeHead(404); res.end(); return; }
-      const rel = urlPath.slice(mount.length) || "index.html";
-      const full = path.resolve(distDir, rel);
-      if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) { res.writeHead(404); res.end("Not Found"); return; }
+      const full = resolveStaticFile(distDir, req.url, mount);
+      if (!full) { res.writeHead(404); res.end("Not Found"); return; }
       res.writeHead(200, { "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream" });
       fs.createReadStream(full).pipe(res);
     });
@@ -264,6 +262,36 @@ try {
     assert.deepEqual(s2.calls.map((c) => c.op), [8]);
     assert.equal(h2.sha256, h1.sha256, "full cross-batch output hash changed on recomputation");
     return { calls: [8], full_sha256: h1.sha256, full_chars: h1.chars };
+  });
+
+  await check("historical carrier dimensions belong to one consumed board", async () => {
+    await fresh();
+    const order = JSON.parse(examples.cross);
+    const raw = { ...order.initial_inventory[0], width: 100, height: 100, status: "consumed" };
+    const remnant = (id, parent, node, width, height, status) => ({
+      ...raw, id, kind: "reusable_remnant", parent_stock_id: parent,
+      origin_board_id: raw.id, source_batch_id: "PRIOR", source_node_id: node,
+      width, height, status, is_trimmed: true,
+    });
+    order.batches = order.batches.slice(0, 1);
+    const batch = order.batches[0];
+    batch.added_new_boards = [];
+    batch.order.rules.kerf = 0;
+    for (const [width, height, reverse, expected] of [
+      [65, 70, false, 0], [65, 70, true, 0], [65, 60, false, 1], [80, 40, false, 1],
+    ]) {
+      order.initial_inventory = [raw, remnant("C1", "PA", 1, 80, 60, "consumed"),
+        remnant("C2", "PA", 2, 20, 100, "consumed"), remnant("L1", "PB", 2, width, height, "available")];
+      if (reverse) order.initial_inventory.reverse();
+      batch.order.parts = [{ ...batch.order.parts[0], width, height, material: raw.material, thickness: raw.thickness, grain: raw.grain }];
+      await resetCalls();
+      await uploadText(JSON.stringify(order));
+      const rows = await cdp.ev("window.__PANELSAW_DEBUG__.lastResult.comparison.strategies");
+      assert.deepEqual((await snapshot()).calls.map(call => call.op), [8]);
+      assert.equal(rows.length, 3);
+      assert.ok(rows.every(row => row.is_valid === (expected === 1) && row.delivered_part_count === expected));
+    }
+    return { deliveries: [0, 0, 1, 1] };
   });
 
   await check("invalid raw-bytes import makes no engine call and preserves the previous valid result", async () => {

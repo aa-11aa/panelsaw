@@ -2,6 +2,7 @@
 // Lightweight zero-dependency local HTTP server for previewing web/dist/.
 import fs from "node:fs";
 import http from "node:http";
+import { resolveStaticFile } from "./static_file.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,16 +37,8 @@ const MIME = {
 };
 
 const server = http.createServer((req, res) => {
-  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-  if (!urlPath.startsWith(basePath)) {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Not Found");
-    return;
-  }
-  const stripped = urlPath.slice(basePath.length);
-  const rel = stripped === "" ? "index.html" : stripped.replace(/^\/+/, "");
-  const full = path.resolve(distDir, rel);
-  if (!full.startsWith(distDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+  const full = resolveStaticFile(distDir, req.url, basePath);
+  if (!full) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Not Found");
     return;

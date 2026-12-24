@@ -66,6 +66,7 @@ Plan encoding is a protocol v1 projection. The in-memory single- and multi-board
 | `allow_rotate` | `true`, `false` | `false` |
 | `trim_left/right/top/bottom` | `Int32 >= 0` | `0` |
 | `remnant_trim.mode` | `"no_retrim"`, `"explicit_retrim"` | `"no_retrim"` |
+| `remnant_trim.trim_left`, `trim_right`, `trim_top`, `trim_bottom` | Nonnegative Int32 millimetres within the trim limit | All four keys required inside `remnant_trim` for `"explicit_retrim"`, even for zero trims |
 | `recovery.allow_swap_dimensions` | `true`, `false` | `false` |
 
 The strategy fields declared in plans and ledger records identify the claimed planning strategy. Independent validation checks the applicable order constraints, cut executability and inventory consistency. It does not establish that the claimed heuristic generated the plan.
@@ -73,6 +74,8 @@ The strategy fields declared in plans and ledger records identify the claimed pl
 Historical inventory with missing parents is accepted when the available constraints are consistent. For a known consumed origin, each missing-parent sibling group must fit the residual area of at least one connected consumed ancestor after subtracting known direct children. The checker also sums currently available leaves forced into the same ancestor and uses provably disjoint root-area lower bounds. Historical consumed ancestors and their descendants can overlap across missing links and are never unconditionally summed. These are necessary conditions; missing cut trees preclude proving geometric realizability. Explicit remnant retrimming is controlled by `remnant_trim.mode`, independently of the stock's `is_trimmed` flag.
 
 ## 5. Quantitative Metrics Definitions (`strategy_comparison`)
+
+Historical capacity uses a necessary containment test. The total sibling area and both axis spans must fit one consumed child simultaneously. Separate maxima from different children only provide one-axis exclusion bounds. The joint threshold sweep uses the component-wise minimum and distinct group sizes as witnesses (up to 32 anchors and one million group, carrier and slot visits per scope). Skipping optional witnesses weakens the bound. A pass leaves the historical geometry unproven.
 
 - **Single-batch material utilization** (`single_batch_utilization`):
   `delivered_parts_area / (consumed_new_board_area + consumed_remnant_area)`. Encoded as 4-decimal ratio string (e.g. `"0.7523"`) or `null` when denominator is `0`.

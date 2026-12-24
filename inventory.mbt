@@ -190,6 +190,7 @@ priv struct HistoricalFootprint {
   carrier_area : Int64
   carrier_width : Int32
   carrier_height : Int32
+  carriers : Array[(Int64, Int32, Int32)]
   slot : Int32?
   slots : Array[Int32]
 }
@@ -354,6 +355,57 @@ fn historical_thresholds(
       Fits => ()
     }
   }
+  // A scalar sweep can prove exclusion on one axis, but passing its
+  // endpoint says nothing about simultaneous fit. At a joint threshold,
+  // exclude a group from the disjoint sum only if ONE consumed child can
+  // carry the whole threshold. Use the same slot-capacity checker.
+  if groups.length() > 1 {
+    let mut probes = 0
+    let mut work = 0L
+    let mut minimum = groups[0]
+    for g in groups {
+      work = work +
+        1L +
+        g.carriers.length().to_int64() +
+        g.slots.length().to_int64()
+      minimum = {
+        ..minimum,
+        area: minimum.area.min(g.area),
+        width: minimum.width.min(g.width),
+        height: minimum.height.min(g.height),
+      }
+    }
+    let seen : Map[(Int64, Int32, Int32), Bool] = Map([])
+    for anchor in [minimum] + groups {
+      let key = (anchor.area, anchor.width, anchor.height)
+      if seen.contains(key) {
+        continue
+      }
+      if probes >= 32 || work > 1000000L / (probes + 1).to_int64() {
+        break
+      }
+      seen[key] = true
+      probes = probes + 1
+      let joint = fn(g : HistoricalFootprint) {
+        if g.area >= anchor.area &&
+          g.width >= anchor.width &&
+          g.height >= anchor.height &&
+          !g.can_carry(anchor.area, anchor.width, anchor.height) {
+          (1L, 0L)
+        } else {
+          (0L, 0L)
+        }
+      }
+      match
+        historical_threshold_capacity(
+          groups, capacities, limit, joint, budget, assignment_budget, inspect_slots,
+        ) {
+        Impossible => return Impossible
+        Unresolved => unresolved = true
+        Fits => ()
+      }
+    }
+  }
   if unresolved {
     Unresolved
   } else {
@@ -399,9 +451,17 @@ fn HistoricalFootprint::can_carry(
   width : Int32,
   height : Int32,
 ) -> Bool {
-  area <= self.carrier_area &&
-  width <= self.carrier_width &&
-  height <= self.carrier_height
+  if area > self.carrier_area ||
+    width > self.carrier_width ||
+    height > self.carrier_height {
+    return false
+  }
+  for (a, w, h) in self.carriers {
+    if area <= a && width <= w && height <= h {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -432,13 +492,22 @@ fn historical_collection_conflict(
   let mut remaining = limit
   for candidate in groups {
     let mut disjoint = true
-    if !selected.is_empty() && envelope.may_nest(candidate) {
+    if !selected.is_empty() &&
+      (
+        (
+          candidate.area <= envelope.carrier_area &&
+          candidate.width <= envelope.carrier_width &&
+          candidate.height <= envelope.carrier_height
+        ) ||
+        candidate.can_carry(envelope.area, envelope.width, envelope.height)
+      ) {
       for prior in selected {
-        if pair_budget[0] <= 0 {
+        let cost = 1 + prior.carriers.length() + candidate.carriers.length()
+        if pair_budget[0] < cost {
           disjoint = false
           break
         }
-        pair_budget[0] = pair_budget[0] - 1
+        pair_budget[0] = pair_budget[0] - cost
         if prior.may_nest(candidate) {
           disjoint = false
           break
@@ -470,13 +539,16 @@ fn historical_collection_conflict(
       continue
     }
     let mut disjoint = true
-    if envelope.can_carry(area, leaf.width, leaf.height) {
+    if area <= envelope.carrier_area &&
+      leaf.width <= envelope.carrier_width &&
+      leaf.height <= envelope.carrier_height {
       for prior in selected {
-        if pair_budget[0] <= 0 {
+        let cost = 1 + prior.carriers.length()
+        if pair_budget[0] < cost {
           disjoint = false
           break
         }
-        pair_budget[0] = pair_budget[0] - 1
+        pair_budget[0] = pair_budget[0] - cost
         if prior.can_carry(area, leaf.width, leaf.height) {
           disjoint = false
           break
@@ -565,6 +637,12 @@ fn historical_footprint_conflict(
       }
       for (leaf, own_group, slot) in leaves {
         let area = stock_area(leaf)
+        if a.carriers.length() > 1 {
+          if pair_budget[0] < a.carriers.length() {
+            break
+          }
+          pair_budget[0] = pair_budget[0] - a.carriers.length()
+        }
         if own_group == Some(a.id) ||
           area <= 0L ||
           a.can_carry(area, leaf.width, leaf.height) {
@@ -587,6 +665,13 @@ fn historical_footprint_conflict(
     let a = groups[i]
     for j = i + 1; j < groups.length(); j = j + 1 {
       let b = groups[j]
+      if a.carriers.length() > 1 || b.carriers.length() > 1 {
+        let cost = a.carriers.length() + b.carriers.length()
+        if pair_budget[0] < cost {
+          continue
+        }
+        pair_budget[0] = pair_budget[0] - cost
+      }
       if a.may_nest(b) {
         continue
       }
@@ -1889,11 +1974,13 @@ pub fn validate_inventory_integrity(
             let mut carrier_area = 0L
             let mut carrier_width = 0
             let mut carrier_height = 0
+            let carriers : Array[(Int64, Int32, Int32)] = []
             for child in children {
               let area = stock_area(child)
               width = width.max(child.width)
               height = height.max(child.height)
               if child.status == Consumed {
+                carriers.push((area, child.width, child.height))
                 carrier_area = carrier_area.max(area)
                 carrier_width = carrier_width.max(child.width)
                 carrier_height = carrier_height.max(child.height)
@@ -1932,6 +2019,7 @@ pub fn validate_inventory_integrity(
               carrier_area,
               carrier_width,
               carrier_height,
+              carriers,
               slots: eligible,
               slot: if fit_count == 1 {
                 Some(eligible[0])
@@ -2084,6 +2172,7 @@ pub fn validate_inventory_integrity(
                   carrier_area: area,
                   carrier_width: item.width,
                   carrier_height: item.height,
+                  carriers: [(area, item.width, item.height)],
                   slot,
                   slots: [],
                 })

@@ -563,3 +563,54 @@ test "threshold slot count is independent of unrelated historical group count" {
     }
   }
 }
+
+///|
+test "missing-parent carriers match one physical child in both orders" {
+  // Exhaust all small leaves against a board partitioned into a 4x3
+  // consumed child, a 1x5 consumed child and an unused 4x2 strip.
+  for swap in [false, true] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("ROOT", 5, 5, "OAK", 18),
+      status: Consumed,
+    }
+    let historical = fn(id : String, nid : Int32, w : Int32, h : Int32) {
+      let r = @panelsaw.StockItem::new_remnant(
+        id,
+        root,
+        "A",
+        nid,
+        if swap {
+          h
+        } else {
+          w
+        },
+        if swap {
+          w
+        } else {
+          h
+        },
+      )
+      { ..r, parent_stock_id: Some("PA"), status: Consumed, }
+    }
+    let a = historical("A", 1, 4, 3)
+    let b = historical("B", 2, 1, 5)
+    for w in 1..<=5 {
+      for h in 1..<=5 {
+        let leaf = {
+          ..historical("L", 1, w, h),
+          parent_stock_id: Some("PB"),
+          status: Available,
+        }
+        // Independent relaxation: enumeration of the two fixed carriers
+        // plus the residual area. No geometry beyond the known sizes.
+        let ok = (w <= 4 && h <= 3) || (w <= 1 && h <= 5) || w * h <= 8
+        for items in [[root, a, b, leaf], [leaf, b, a, root]] {
+          assert_eq(
+            @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
+            ok,
+          )
+        }
+      }
+    }
+  }
+}

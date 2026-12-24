@@ -78,6 +78,7 @@ test "history threshold assignment agrees with independent mixed-dimension two-s
             carrier_area: 0L,
             carrier_width: 0,
             carrier_height: 0,
+            carriers: [],
             slot: if slots.length() == 1 {
               Some(slots[0])
             } else {
@@ -130,6 +131,7 @@ test "width threshold proves non-nesting with unequal areas and permits nesting 
     carrier_area: 70L,
     carrier_width: 7,
     carrier_height: 10,
+    carriers: [(70L, 7, 10)],
     slot: Some(0),
     slots: [0],
   }
@@ -141,13 +143,14 @@ test "width threshold proves non-nesting with unequal areas and permits nesting 
     carrier_area: 15L,
     carrier_width: 3,
     carrier_height: 5,
+    carriers: [(15L, 3, 5)],
     slot: Some(0),
     slots: [0],
   }
   assert_true(
     historical_scope_thresholds([larger, smaller], [120L], 120L) is Impossible,
   )
-  let can_nest = { ..larger, carrier_width: 8, }
+  let can_nest = { ..larger, carrier_width: 8, carriers: [(70L, 8, 10)], }
   assert_true(
     historical_scope_thresholds([can_nest, smaller], [120L], 120L) is Fits,
   )
@@ -166,6 +169,7 @@ test "large historical threshold without a constructive assignment remains unres
       carrier_area: 0L,
       carrier_width: 0,
       carrier_height: 0,
+      carriers: [],
       slot: None,
       slots: [0, 1],
     })
@@ -180,6 +184,7 @@ test "large historical threshold without a constructive assignment remains unres
       carrier_area: 0L,
       carrier_width: 0,
       carrier_height: 0,
+      carriers: [],
       slot: Some(i + 2),
       slots: [i + 2],
     })
@@ -189,4 +194,51 @@ test "large historical threshold without a constructive assignment remains unres
   assert_true(
     historical_scope_thresholds(groups, capacities, 36L) is Unresolved,
   )
+}
+
+///|
+test "joint carrier sweep keeps dimensions and area on a single consumed child" {
+  let parent : HistoricalFootprint = {
+    id: "PA",
+    area: 6800L,
+    width: 80,
+    height: 100,
+    carrier_area: 4800L,
+    carrier_width: 80,
+    carrier_height: 100,
+    carriers: [(4800L, 80, 60), (2000L, 20, 100)],
+    slot: Some(0),
+    slots: [0],
+  }
+  for
+    (width, height, fits) in [
+      (65, 70, false),
+      (60, 80, false),
+      (80, 60, true),
+      (65, 60, true),
+    ] {
+    let area = (width * height).to_int64()
+    let child : HistoricalFootprint = {
+      id: "PB",
+      area,
+      width,
+      height,
+      carrier_area: 0L,
+      carrier_width: 0,
+      carrier_height: 0,
+      carriers: [],
+      slot: Some(0),
+      slots: [0],
+    }
+    assert_eq(parent.can_carry(area, width, height), fits)
+    assert_eq(
+      historical_scope_thresholds([parent, child], [10000L, 20000L], 30000L)
+      is Fits,
+      fits,
+    )
+    assert_eq(
+      historical_scope_thresholds([parent, child], [10000L], 10000L) is Fits,
+      fits,
+    )
+  }
 }
