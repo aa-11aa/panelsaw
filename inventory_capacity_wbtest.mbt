@@ -152,3 +152,41 @@ test "width threshold proves non-nesting with unequal areas and permits nesting 
     historical_scope_thresholds([can_nest, smaller], [120L], 120L) is Fits,
   )
 }
+
+///|
+test "large historical threshold without a constructive assignment remains unresolved" {
+  let groups : Array[HistoricalFootprint] = []
+  let capacities = [10L, 10L]
+  for i, area in [6L, 5L, 3L, 2L, 2L, 2L] {
+    groups.push({
+      id: "L\{i}",
+      area,
+      width: area.to_int(),
+      height: 1,
+      carrier_area: 0L,
+      carrier_width: 0,
+      carrier_height: 0,
+      slot: None,
+      slots: [0, 1],
+    })
+  }
+  for i in 0..<16 {
+    capacities.push(1L)
+    groups.push({
+      id: "S\{i}",
+      area: 1L,
+      width: 1,
+      height: 1,
+      carrier_area: 0L,
+      carrier_width: 0,
+      carrier_height: 0,
+      slot: Some(i + 2),
+      slots: [i + 2],
+    })
+  }
+  // The small groups do not help the first six. Their necessary assignment
+  // exists (6+2+2 and 5+3+2), but the large active set defeats best fit.
+  assert_true(
+    historical_scope_thresholds(groups, capacities, 36L) is Unresolved,
+  )
+}

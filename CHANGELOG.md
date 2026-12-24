@@ -8,10 +8,11 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 - Reject contradictory stock kind / `is_trimmed` values while retaining explicit remnant retrimming. Require unique batch IDs throughout one cross-batch order or ledger, including empty operations.
 - Single-board web downloads now emit a `single_board_plan` document directly usable by CLI validation. Order preflight reports identify the actual order kind and distinguish order input validity from plan validation.
 - External replay reserves all historical stock references, verifies exact board-level part ownership, and sequential planning reserves future board IDs. Joint missing-parent capacity checks use size-count bounds, constructive placement and bounded search. Unresolved capacity blocks inventory use with a distinct diagnostic.
-- Regression coverage includes 94 MoonBit tests per target, the 432-case independent provenance model, and real browser download validation.
+- Regression coverage includes 96 MoonBit tests per target, the 432-case independent provenance model, and real browser download validation.
 - Reject provably disjoint historical stock whose combined area exceeds its origin or a shared residual slot. Invalid multi-board planning reports recompute the actual preflight cause while preserving protocol v1 plan projection.
 - Historical area bounds accumulate deterministic sets of mutually non-nesting missing-parent groups and available leaves proven outside the set.
 - Area, width and height threshold sweeps verify mutually exclusive historical stock independently of traversal order. Small selected sets also receive bounded residual-slot assignment checks.
+- Threshold slot checks use the simultaneously non-nesting groups. Larger active sets still receive count and constructive assignment checks, with a distinct diagnostic for unresolved capacity.
 - Local module and CLI version 0.1.2; protocol v1 is retained. The 720-run synthetic suite uses VerticalFirst only: 682 Complete, 20 Partial, 18 NoPlanFound; 702 plans independently replayed with zero replay or area failures. The built-in third stage is trimming only. Incomplete planning leaves order feasibility unproven.
 
 ## 0.1.1

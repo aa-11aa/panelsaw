@@ -204,6 +204,7 @@ fn historical_threshold_capacity(
   limit : Int64,
   dimension : (HistoricalFootprint) -> (Int64, Int64),
   search_budget : Array[Int32],
+  assignment_budget : Array[Int64],
   inspect_slots : Bool,
 ) -> HistoryCapacity {
   let events : Array[(Int64, Bool, Int32)] = []
@@ -232,6 +233,7 @@ fn historical_threshold_capacity(
   let mut area = 0L
   let mut slot_area = 0L
   let mut slot_overflow = false
+  let mut active_edges = 0L
   let mut unresolved = false
   let mut added = false
   for event_index, event in events {
@@ -242,10 +244,12 @@ fn historical_threshold_capacity(
         return Impossible
       }
       area = area + group.area
+      active_edges = active_edges + group.slots.length().to_int64()
       active[index] = true
       added = true
     } else {
       area = area - group.area
+      active_edges = active_edges - group.slots.length().to_int64()
       active.remove(index)
     }
     if !inspect_slots {
@@ -277,25 +281,35 @@ fn historical_threshold_capacity(
     if added && !slot_overflow && area > slot_area {
       return Impossible
     }
-    // At this size, check a necessary, constructible slot assignment. Only
-    // selected mutually exclusive groups are counted; all other groups may
-    // nest and are deliberately omitted from this particular bound.
-    if added &&
-      groups.length() <= 20 &&
-      active.length() > 1 &&
-      slot_refs.length() > 1 {
+    // An upcoming addition only extends this set. Check the larger set
+    // before the next removal instead of repeating the assignment work.
+    if event_index + 1 < events.length() && events[event_index + 1].1 {
+      continue
+    }
+    if added && active.length() > 1 && slot_refs.length() > 1 {
+      let active_count = active.length().to_int64()
+      // Bound repeated reconstruction and slot scans across all three
+      // sweeps. The linear union bound above still runs at every threshold.
+      let work = active_edges +
+        16L * active_count +
+        slot_refs.length().to_int64() * active_count.min(128L)
+      if work > assignment_budget[0] {
+        unresolved = true
+        added = false
+        continue
+      }
+      assignment_budget[0] = assignment_budget[0] - work
       let jobs : Array[(Int64, Array[Int32])] = []
-      for i, candidate in groups {
-        if active.contains(i) {
-          jobs.push((candidate.area, candidate.slots))
-        }
+      for i, _ in active {
+        let candidate = groups[i]
+        jobs.push((candidate.area, candidate.slots))
       }
       jobs.sort_by(fn(a, b) { b.0.compare(a.0) })
       if history_threshold_conflict(jobs, capacities) {
         return Impossible
       }
       if !greedy_history_fits(jobs, capacities) {
-        if slot_refs.length() > 128 {
+        if active.length() > 20 || slot_refs.length() > 128 {
           unresolved = true
         } else {
           match joint_history_fits(jobs, capacities.copy(), 0, search_budget) {
@@ -328,11 +342,12 @@ fn historical_thresholds(
     fn(g) { (g.height.to_int64(), g.carrier_height.to_int64()) },
   ]
   let budget = [10000]
+  let assignment_budget = [8000000L]
   let mut unresolved = false
   for dimension in dimensions {
     match
       historical_threshold_capacity(
-        groups, capacities, limit, dimension, budget, inspect_slots,
+        groups, capacities, limit, dimension, budget, assignment_budget, inspect_slots,
       ) {
       Impossible => return Impossible
       Unresolved => unresolved = true
@@ -2074,6 +2089,7 @@ pub fn validate_inventory_integrity(
                 })
               }
             }
+            let live_capacity = check_joint_history_capacity(groups, capacities)
             match
               historical_footprint_conflict(
                 footprints,
@@ -2114,7 +2130,7 @@ pub fn validate_inventory_integrity(
                         board_id=Some(root_id),
                       ),
                     )
-                  Unresolved =>
+                  Unresolved if live_capacity is Fits =>
                     issues.push(
                       make_batch_issue(
                         HistoryCapacityUnresolved,
@@ -2126,9 +2142,10 @@ pub fn validate_inventory_integrity(
                         board_id=Some(root_id),
                       ),
                     )
+                  Unresolved => ()
                 }
             }
-            match check_joint_history_capacity(groups, capacities) {
+            match live_capacity {
               Fits => ()
               Impossible =>
                 issues.push(

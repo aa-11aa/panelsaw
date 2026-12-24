@@ -515,3 +515,51 @@ test "unrelated historical records do not mask a mutually exclusive set" {
     }
   }
 }
+
+///|
+test "threshold slot count is independent of unrelated historical group count" {
+  for (slot_count, live_groups, unrelated) in [(2, 3, 18), (20, 21, 0)] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("ROOT", 500 * slot_count, 100, "OAK", 18),
+      status: Consumed,
+    }
+    for carrier_width in [50, 100] {
+      let items = [root]
+      for i in 0..<slot_count {
+        let slot = @panelsaw.StockItem::new_remnant(
+          "SLOT-\{i}",
+          root,
+          "CUT",
+          i + 1,
+          500,
+          100,
+        )
+        items.push({ ..slot, status: Consumed, })
+      }
+      add_disjoint_history_groups(items, root, live_groups, carrier_width, 200)
+      for i in 0..<unrelated {
+        let extra = @panelsaw.StockItem::new_remnant(
+          "EXTRA-\{i}",
+          root,
+          "OTHER",
+          1,
+          1,
+          100,
+        )
+        items.push({
+          ..extra,
+          status: Consumed,
+          parent_stock_id: Some("EXTRA-PARENT-\{i}"),
+        })
+      }
+      for order in [items, items.rev()] {
+        let issues = @panelsaw.validate_inventory_integrity({ items: order, })
+        // Every 500-wide slot fits two 250 groups, but only one 300 group.
+        assert_eq(issues.is_empty(), carrier_width == 50)
+        if carrier_width == 100 {
+          assert_eq(issues[0].code, ParentChildrenAreaExceeded)
+        }
+      }
+    }
+  }
+}
