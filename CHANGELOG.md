@@ -2,7 +2,7 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
-## 0.1.2 (local candidate)
+## 0.1.2
 
 - Validate missing-parent groups against remaining capacity in connected consumed ancestors. Count only provably disjoint history and available leaves forced into the same ancestor; preserve consistent incomplete history.
 - Reject contradictory stock kind / `is_trimmed` values while retaining explicit remnant retrimming. Require unique batch IDs throughout one cross-batch order or ledger, including empty operations.

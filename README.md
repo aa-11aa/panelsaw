@@ -7,7 +7,7 @@
 
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
-- **MoonBit 模块**：`aa-11aa/panelsaw`（本地候选 `0.1.2`，已发布 `0.1.1`，许可证 `MIT`）。在线工作台与公开版本仍为 0.1.1。
+- **MoonBit 模块**：`aa-11aa/panelsaw`（版本 `0.1.2`，许可证 `MIT`）。
 - **版本记录**：[更新日志](CHANGELOG.md) · [Mooncakes 版本列表](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ---
@@ -96,18 +96,18 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-### 方式 A：通过 MoonBit 模块依赖引入（`0.1.1`）
+### 方式 A：通过 MoonBit 模块依赖引入（`0.1.2`）
 
-当前已发布版本为 0.1.1；在 Mooncakes 确认目标版本可用后，在工程的 `moon.mod` 中声明依赖。本地候选 0.1.2 使用方式 B。
+在独立工程目录运行以下命令添加依赖。离线使用源码或解包归档时，参见方式 B。
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.1
+moon add aa-11aa/panelsaw@0.1.2
 ```
 
 对应的 `moon.mod` 依赖声明为：
 
 ```
-import { "aa-11aa/panelsaw@0.1.1" }
+import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
 在 `moon.pkg` 中导入并运行：
@@ -133,7 +133,7 @@ version = "0.1.0"
 import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
-上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.2` 是本地工作区中的候选库版本。
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，与 PanelSaw 版本无关；`aa-11aa/panelsaw@0.1.2` 是本地工作区中的库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```

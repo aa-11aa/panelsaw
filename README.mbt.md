@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.2` local candidate)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.2`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.2` local candidate; `0.1.1` published, MIT License). The live demo remains on 0.1.1.
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.2`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -29,17 +29,17 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.1`)
+### Option A: Versioned Module Dependency (`0.1.2`)
 
-The published version is 0.1.1. Check availability on Mooncakes before adding a version to `moon.mod`. For the local 0.1.2 candidate, use Option B.
+Run the following command in your project directory. For offline use with a local source tree or extracted archive, see Option B.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.1
+moon add aa-11aa/panelsaw@0.1.2
 ```
 
 The resulting `moon.mod` dependency is:
 ```
-import { "aa-11aa/panelsaw@0.1.1" }
+import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -58,7 +58,7 @@ version = "0.1.0"
 import { "aa-11aa/panelsaw@0.1.2" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.2` is the local candidate library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.2` is the library version in the local workspace.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```
