@@ -479,3 +479,39 @@ test "mutually exclusive groups accumulate inside their shared residual slot" {
     }
   }
 }
+
+///|
+test "unrelated historical records do not mask a mutually exclusive set" {
+  for width in [100, 130] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("ROOT", width, 100, "OAK", 18),
+      status: Consumed,
+    }
+    for extras in [[50], [5], [50, 5]] {
+      let items = [root]
+      add_disjoint_history_groups(items, root, 3, 10, 30)
+      for i, extra in extras {
+        let historical = @panelsaw.StockItem::new_remnant(
+          "EXTRA-\{i}",
+          root,
+          "OTHER",
+          1,
+          extra,
+          100,
+        )
+        items.push({
+          ..historical,
+          status: Consumed,
+          parent_stock_id: Some("EXTRA-PARENT-\{i}"),
+        })
+      }
+      for rows in [items, items.rev()] {
+        let issues = @panelsaw.validate_inventory_integrity({ items: rows, })
+        assert_eq(issues.is_empty(), width == 130)
+        if width == 100 {
+          assert_eq(issues[0].code, ParentChildrenAreaExceeded)
+        }
+      }
+    }
+  }
+}

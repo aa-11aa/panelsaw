@@ -52,3 +52,103 @@ test "threshold count detects large impossible groups within their eligible slot
   }
   assert_true(check_joint_history_capacity(many, [500L, 500L]) is Impossible)
 }
+
+///|
+test "history threshold assignment agrees with independent mixed-dimension two-slot enumeration" {
+  let shapes = [(2, 4), (4, 2), (6, 4), (4, 6), (5, 6), (5, 5)]
+  for a in shapes {
+    for b in shapes {
+      for c in shapes {
+        let boxes = [a, b, c]
+        let groups : Array[HistoricalFootprint] = []
+        for i, size in boxes {
+          let (w, h) = size
+          let slots : Array[Int32] = []
+          if w <= 5 && h <= 10 {
+            slots.push(0)
+          }
+          if w <= 10 && h <= 5 {
+            slots.push(1)
+          }
+          groups.push({
+            id: "G\{i}",
+            area: (w * h).to_int64(),
+            width: w,
+            height: h,
+            carrier_area: 0L,
+            carrier_width: 0,
+            carrier_height: 0,
+            slot: if slots.length() == 1 {
+              Some(slots[0])
+            } else {
+              None
+            },
+            slots,
+          })
+        }
+        // Try every assignment of three rectangles to independently named
+        // slots. This oracle does not use the threshold sweep or its masks.
+        let mut feasible = false
+        for x in 0..<=1 {
+          for y in 0..<=1 {
+            for z in 0..<=1 {
+              let choices = [x, y, z]
+              let used = [0, 0]
+              let mut dimensions_fit = true
+              for i, size in boxes {
+                let (w, h) = size
+                let slot = choices[i]
+                if (slot == 0 && (w > 5 || h > 10)) ||
+                  (slot == 1 && (w > 10 || h > 5)) {
+                  dimensions_fit = false
+                }
+                used[slot] = used[slot] + w * h
+              }
+              if dimensions_fit && used[0] <= 40 && used[1] <= 40 {
+                feasible = true
+              }
+            }
+          }
+        }
+        for order in [groups, groups.rev()] {
+          let result = historical_scope_thresholds(order, [40L, 40L], 80L)
+          assert_false(result is Unresolved)
+          assert_eq(result is Fits, feasible)
+        }
+      }
+    }
+  }
+}
+
+///|
+test "width threshold proves non-nesting with unequal areas and permits nesting at endpoints" {
+  let larger : HistoricalFootprint = {
+    id: "large",
+    area: 90L,
+    width: 8,
+    height: 10,
+    carrier_area: 70L,
+    carrier_width: 7,
+    carrier_height: 10,
+    slot: Some(0),
+    slots: [0],
+  }
+  let smaller : HistoricalFootprint = {
+    id: "small",
+    area: 40L,
+    width: 8,
+    height: 5,
+    carrier_area: 15L,
+    carrier_width: 3,
+    carrier_height: 5,
+    slot: Some(0),
+    slots: [0],
+  }
+  assert_true(
+    historical_scope_thresholds([larger, smaller], [120L], 120L) is Impossible,
+  )
+  let can_nest = { ..larger, carrier_width: 8, }
+  assert_true(
+    historical_scope_thresholds([can_nest, smaller], [120L], 120L) is Fits,
+  )
+}

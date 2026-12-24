@@ -141,17 +141,13 @@ fn history_threshold_conflict(
 }
 
 ///|
-fn check_joint_history_capacity(
+fn greedy_history_fits(
   groups : Array[(Int64, Array[Int32])],
   capacities : Array[Int64],
-) -> HistoryCapacity {
-  if history_threshold_conflict(groups, capacities) {
-    return Impossible
-  }
+) -> Bool {
   // A completed best-fit assignment is a constructive capacity certificate.
   // It is cheap even for histories too large for exhaustive search.
   let remaining = capacities.copy()
-  let mut greedy_fits = true
   for (area, candidates) in groups {
     let mut best = -1
     for candidate in candidates {
@@ -161,12 +157,22 @@ fn check_joint_history_capacity(
       }
     }
     if best < 0 {
-      greedy_fits = false
-      break
+      return false
     }
     remaining[best] = remaining[best] - area
   }
-  if greedy_fits {
+  true
+}
+
+///|
+fn check_joint_history_capacity(
+  groups : Array[(Int64, Array[Int32])],
+  capacities : Array[Int64],
+) -> HistoryCapacity {
+  if history_threshold_conflict(groups, capacities) {
+    return Impossible
+  }
+  if greedy_history_fits(groups, capacities) {
     return Fits
   }
   if groups.length() > 20 {
@@ -185,6 +191,190 @@ priv struct HistoricalFootprint {
   carrier_width : Int32
   carrier_height : Int32
   slot : Int32?
+  slots : Array[Int32]
+}
+
+///|
+// Sweep t downward. A group occupies the interval carrier < t <= size.
+// Every two simultaneously active groups are unable to contain one another.
+// Removal events precede additions at equal t because the lower end is open.
+fn historical_threshold_capacity(
+  groups : Array[HistoricalFootprint],
+  capacities : Array[Int64],
+  limit : Int64,
+  dimension : (HistoricalFootprint) -> (Int64, Int64),
+  search_budget : Array[Int32],
+  inspect_slots : Bool,
+) -> HistoryCapacity {
+  let events : Array[(Int64, Bool, Int32)] = []
+  for index, group in groups {
+    let (size, carrier) = dimension(group)
+    if group.area > 0L && size > carrier {
+      events.push((size, true, index))
+      events.push((carrier, false, index))
+    }
+  }
+  events.sort_by(fn(a, b) {
+    if a.0 != b.0 {
+      b.0.compare(a.0)
+    } else if a.1 != b.1 {
+      if a.1 {
+        1
+      } else {
+        -1
+      }
+    } else {
+      a.2.compare(b.2)
+    }
+  })
+  let active : Map[Int32, Bool] = Map([])
+  let slot_refs : Map[Int32, Int32] = Map([])
+  let mut area = 0L
+  let mut slot_area = 0L
+  let mut slot_overflow = false
+  let mut unresolved = false
+  let mut added = false
+  for event_index, event in events {
+    let (threshold, start, index) = event
+    let group = groups[index]
+    if start {
+      if group.area > limit - area {
+        return Impossible
+      }
+      area = area + group.area
+      active[index] = true
+      added = true
+    } else {
+      area = area - group.area
+      active.remove(index)
+    }
+    if !inspect_slots {
+      continue
+    }
+    for slot in group.slots {
+      let count = slot_refs.get(slot).unwrap_or(0)
+      if start {
+        if count == 0 && !slot_overflow {
+          match checked_add_i64(slot_area, capacities[slot]) {
+            Some(next) => slot_area = next
+            None => slot_overflow = true
+          }
+        }
+        slot_refs[slot] = count + 1
+      } else if count == 1 {
+        if !slot_overflow {
+          slot_area = slot_area - capacities[slot]
+        }
+        slot_refs.remove(slot)
+      } else {
+        slot_refs[slot] = count - 1
+      }
+    }
+    if event_index + 1 < events.length() &&
+      events[event_index + 1].0 == threshold {
+      continue
+    }
+    if added && !slot_overflow && area > slot_area {
+      return Impossible
+    }
+    // At this size, check a necessary, constructible slot assignment. Only
+    // selected mutually exclusive groups are counted; all other groups may
+    // nest and are deliberately omitted from this particular bound.
+    if added &&
+      groups.length() <= 20 &&
+      active.length() > 1 &&
+      slot_refs.length() > 1 {
+      let jobs : Array[(Int64, Array[Int32])] = []
+      for i, candidate in groups {
+        if active.contains(i) {
+          jobs.push((candidate.area, candidate.slots))
+        }
+      }
+      jobs.sort_by(fn(a, b) { b.0.compare(a.0) })
+      if history_threshold_conflict(jobs, capacities) {
+        return Impossible
+      }
+      if !greedy_history_fits(jobs, capacities) {
+        if slot_refs.length() > 128 {
+          unresolved = true
+        } else {
+          match joint_history_fits(jobs, capacities.copy(), 0, search_budget) {
+            Impossible => return Impossible
+            Unresolved => unresolved = true
+            Fits => ()
+          }
+        }
+      }
+    }
+    added = false
+  }
+  if unresolved {
+    Unresolved
+  } else {
+    Fits
+  }
+}
+
+///|
+fn historical_thresholds(
+  groups : Array[HistoricalFootprint],
+  capacities : Array[Int64],
+  limit : Int64,
+  inspect_slots : Bool,
+) -> HistoryCapacity {
+  let dimensions : Array[(HistoricalFootprint) -> (Int64, Int64)] = [
+    fn(g) { (g.area, g.carrier_area) },
+    fn(g) { (g.width.to_int64(), g.carrier_width.to_int64()) },
+    fn(g) { (g.height.to_int64(), g.carrier_height.to_int64()) },
+  ]
+  let budget = [10000]
+  let mut unresolved = false
+  for dimension in dimensions {
+    match
+      historical_threshold_capacity(
+        groups, capacities, limit, dimension, budget, inspect_slots,
+      ) {
+      Impossible => return Impossible
+      Unresolved => unresolved = true
+      Fits => ()
+    }
+  }
+  if unresolved {
+    Unresolved
+  } else {
+    Fits
+  }
+}
+
+///|
+fn historical_scope_thresholds(
+  groups : Array[HistoricalFootprint],
+  capacities : Array[Int64],
+  root_area : Int64,
+) -> HistoryCapacity {
+  if root_area <= 0L {
+    return Fits // malformed dimensions are diagnosed by stock validation
+  }
+  let root_result = historical_thresholds(groups, capacities, root_area, true)
+  if root_result is Impossible {
+    return Impossible
+  }
+  let by_slot : Map[Int32, Array[HistoricalFootprint]] = Map([])
+  for group in groups {
+    if group.slot is Some(slot) {
+      match by_slot.get(slot) {
+        Some(items) => items.push(group)
+        None => by_slot[slot] = [group]
+      }
+    }
+  }
+  for slot, items in by_slot {
+    if historical_thresholds(items, capacities, capacities[slot], false)
+      is Impossible {
+      return Impossible
+    }
+  }
+  root_result
 }
 
 ///|
@@ -1727,6 +1917,7 @@ pub fn validate_inventory_integrity(
               carrier_area,
               carrier_width,
               carrier_height,
+              slots: eligible,
               slot: if fit_count == 1 {
                 Some(eligible[0])
               } else {
@@ -1879,6 +2070,7 @@ pub fn validate_inventory_integrity(
                   carrier_width: item.width,
                   carrier_height: item.height,
                   slot,
+                  slots: [],
                 })
               }
             }
@@ -1902,7 +2094,39 @@ pub fn validate_inventory_integrity(
                     board_id=Some(root_id),
                   ),
                 )
-              None => ()
+              None =>
+                match
+                  historical_scope_thresholds(
+                    footprints,
+                    capacities,
+                    stock_area(root),
+                  ) {
+                  Fits => ()
+                  Impossible =>
+                    issues.push(
+                      make_batch_issue(
+                        ParentChildrenAreaExceeded,
+                        "simultaneously non-nesting historical groups fit eligible residual slots",
+                        "threshold footprint sum or slot assignment exceeds capacity",
+                        "Mutually exclusive historical groups cannot jointly fit their known origin or eligible residual slots.",
+                        batch_id~,
+                        stock_id=Some(root_id),
+                        board_id=Some(root_id),
+                      ),
+                    )
+                  Unresolved =>
+                    issues.push(
+                      make_batch_issue(
+                        HistoryCapacityUnresolved,
+                        "verified residual capacity for simultaneously non-nesting groups",
+                        "bounded slot assignment search remained unresolved",
+                        "Could not verify historical slot capacity with the available records. This does not establish geometric infeasibility.",
+                        batch_id~,
+                        stock_id=Some(root_id),
+                        board_id=Some(root_id),
+                      ),
+                    )
+                }
             }
             match check_joint_history_capacity(groups, capacities) {
               Fits => ()
