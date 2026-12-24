@@ -375,3 +375,107 @@ test "historical footprints add only provably disjoint stock" {
     ParentChildrenAreaExceeded,
   )
 }
+
+///|
+fn add_disjoint_history_groups(
+  items : Array[@panelsaw.StockItem],
+  root : @panelsaw.StockItem,
+  count : Int32,
+  carrier_width : Int32,
+  leaf_width : Int32,
+) -> Unit {
+  for i in 0..<count {
+    let parent = Some("MISSING-\{i}")
+    let carrier = @panelsaw.StockItem::new_remnant(
+      "CARRIER-\{i}",
+      root,
+      "HIST",
+      1,
+      carrier_width,
+      100,
+    )
+    let leaf = @panelsaw.StockItem::new_remnant(
+      "LEAF-\{i}",
+      root,
+      "HIST",
+      2,
+      leaf_width,
+      100,
+    )
+    items.push({ ..carrier, status: Consumed, parent_stock_id: parent, })
+    items.push({ ..leaf, parent_stock_id: parent, })
+  }
+}
+
+///|
+test "disjoint group lower bound covers differential and large inventories" {
+  // Each carrier is narrower than any other group's leaf. The independent
+  // oracle is the sum of the full heights' widths, including consumed parts.
+  for count in [2, 3, 4, 7, 128, 129, 257] {
+    for leaf_width in [2, 3, 5] {
+      let total = count * (1 + leaf_width)
+      for width in [total - 1, total, total + 1] {
+        let root = {
+          ..@panelsaw.StockItem::new_board("ROOT", width, 100, "OAK", 18),
+          status: Consumed,
+        }
+        let items = [root]
+        add_disjoint_history_groups(items, root, count, 1, leaf_width)
+        for rows in [items, items.rev()] {
+          assert_eq(
+            @panelsaw.validate_inventory_integrity({ items: rows, }).is_empty(),
+            width >= total,
+          )
+        }
+      }
+    }
+  }
+  // This leaf is attached to the root, so it is outside every selected
+  // missing-parent group. Each group's own available leaf is counted once.
+  for width in [100, 105] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("ROOT", width, 100, "OAK", 18),
+      status: Consumed,
+    }
+    let outside = @panelsaw.StockItem::new_remnant(
+      "OUTSIDE", root, "CUT", 1, 25, 100,
+    )
+    let items = [root, outside]
+    add_disjoint_history_groups(items, root, 2, 10, 30)
+    assert_eq(
+      @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
+      width == 105,
+    )
+  }
+}
+
+///|
+test "mutually exclusive groups accumulate inside their shared residual slot" {
+  for left_width in [100, 120, 130] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("ROOT", left_width + 100, 100, "OAK", 18),
+      status: Consumed,
+    }
+    let left = {
+      ..@panelsaw.StockItem::new_remnant(
+        "LEFT", root, "ROOT-CUT", 1, left_width, 100,
+      ),
+      status: Consumed,
+    }
+    let right = {
+      ..@panelsaw.StockItem::new_remnant("RIGHT", root, "ROOT-CUT", 2, 100, 100),
+      status: Consumed,
+    }
+    let known = @panelsaw.StockItem::new_remnant(
+      "KNOWN", right, "RIGHT-CUT", 1, 70, 100,
+    )
+    let items = [root, left, right, known]
+    add_disjoint_history_groups(items, root, 3, 10, 30)
+    for rows in [items, items.rev()] {
+      assert_eq(
+        @panelsaw.validate_inventory_integrity({ items: rows, }).is_empty(),
+        left_width >= 120,
+      )
+    }
+  }
+}

@@ -200,6 +200,95 @@ fn HistoricalFootprint::can_carry(
 }
 
 ///|
+fn HistoricalFootprint::may_nest(
+  self : HistoricalFootprint,
+  other : HistoricalFootprint,
+) -> Bool {
+  self.can_carry(other.area, other.width, other.height) ||
+  other.can_carry(self.area, self.width, self.height)
+}
+
+///|
+// Build a witnessed disjoint set. The envelope combines maxima of possible
+// carriers and minima of occupied footprints, only to prove exclusion:
+// a possible match falls back to pair checks, never to an assumed overlap.
+fn historical_collection_conflict(
+  groups : Array[HistoricalFootprint],
+  leaves : Array[(StockItem, String?, Int32?)],
+  limit : Int64,
+  pair_budget : Array[Int32],
+) -> (String, String)? {
+  if groups.is_empty() || limit < 0L {
+    return None
+  }
+  let selected : Array[HistoricalFootprint] = []
+  let selected_ids : Map[String, Bool] = Map([])
+  let mut envelope = groups[0]
+  let mut remaining = limit
+  for candidate in groups {
+    let mut disjoint = true
+    if !selected.is_empty() && envelope.may_nest(candidate) {
+      for prior in selected {
+        if pair_budget[0] <= 0 {
+          disjoint = false
+          break
+        }
+        pair_budget[0] = pair_budget[0] - 1
+        if prior.may_nest(candidate) {
+          disjoint = false
+          break
+        }
+      }
+    }
+    if !disjoint {
+      continue
+    }
+    if candidate.area > remaining {
+      return Some((envelope.id, candidate.id))
+    }
+    remaining = remaining - candidate.area
+    selected.push(candidate)
+    selected_ids[candidate.id] = true
+    envelope = {
+      ..envelope,
+      area: envelope.area.min(candidate.area),
+      width: envelope.width.min(candidate.width),
+      height: envelope.height.min(candidate.height),
+      carrier_area: envelope.carrier_area.max(candidate.carrier_area),
+      carrier_width: envelope.carrier_width.max(candidate.carrier_width),
+      carrier_height: envelope.carrier_height.max(candidate.carrier_height),
+    }
+  }
+  for (leaf, owner, _) in leaves {
+    let area = stock_area(leaf)
+    if area <= 0L || (owner is Some(pid) && selected_ids.contains(pid)) {
+      continue
+    }
+    let mut disjoint = true
+    if envelope.can_carry(area, leaf.width, leaf.height) {
+      for prior in selected {
+        if pair_budget[0] <= 0 {
+          disjoint = false
+          break
+        }
+        pair_budget[0] = pair_budget[0] - 1
+        if prior.can_carry(area, leaf.width, leaf.height) {
+          disjoint = false
+          break
+        }
+      }
+    }
+    if disjoint {
+      if area > remaining {
+        return Some((envelope.id, leaf.id))
+      }
+      remaining = remaining - area
+    }
+  }
+  None
+}
+
+///|
 // For two missing parents, overlap requires the lower parent's group to
 // descend from one consumed child of the higher parent. Independent maxima
 // deliberately overestimate which descendants a group could contain.
@@ -219,6 +308,46 @@ fn historical_footprint_conflict(
   }
   groups.sort_by(order)
   consumed.sort_by(order)
+  let pair_budget = [100000]
+  for candidates in [groups, groups.rev()] {
+    match
+      historical_collection_conflict(candidates, leaves, root_area, pair_budget) {
+      Some(conflict) => return Some(conflict)
+      None => ()
+    }
+  }
+  let slot_groups : Map[Int32, Array[HistoricalFootprint]] = Map([])
+  let slot_leaves : Map[Int32, Array[(StockItem, String?, Int32?)]] = Map([])
+  for a in groups {
+    if a.slot is Some(slot) {
+      match slot_groups.get(slot) {
+        Some(items) => items.push(a)
+        None => slot_groups[slot] = [a]
+      }
+    }
+  }
+  for row in leaves {
+    if row.2 is Some(slot) && slot_groups.contains(slot) {
+      match slot_leaves.get(slot) {
+        Some(items) => items.push(row)
+        None => slot_leaves[slot] = [row]
+      }
+    }
+  }
+  for slot, capacity in capacities {
+    if slot_groups.get(slot) is Some(items) {
+      let live = slot_leaves.get(slot).unwrap_or([])
+      for candidates in [items, items.rev()] {
+        match
+          historical_collection_conflict(
+            candidates, live, capacity, pair_budget,
+          ) {
+          Some(conflict) => return Some(conflict)
+          None => ()
+        }
+      }
+    }
+  }
   // Extra lower bounds are deliberately limited to the largest anchors.
   // The already-required linear and joint live-capacity checks still run.
   for anchors in [groups, consumed] {
@@ -253,8 +382,7 @@ fn historical_footprint_conflict(
     let a = groups[i]
     for j = i + 1; j < groups.length(); j = j + 1 {
       let b = groups[j]
-      if a.can_carry(b.area, b.width, b.height) ||
-        b.can_carry(a.area, a.width, a.height) {
+      if a.may_nest(b) {
         continue
       }
       let limit = match a.slot {
@@ -1768,7 +1896,7 @@ pub fn validate_inventory_integrity(
                     ParentChildrenAreaExceeded,
                     "provably disjoint historical footprints fit connected residual capacity",
                     "incompatible history at \{first} and \{second}",
-                    "Mutually exclusive historical stock and current leaves or another missing-parent group exceed their known capacity.",
+                    "A set of mutually exclusive historical groups and current leaves exceeds its known capacity.",
                     batch_id~,
                     stock_id=Some(first),
                     board_id=Some(root_id),
