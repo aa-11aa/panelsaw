@@ -85,27 +85,40 @@ test "multiple disconnected groups forced into one ancestor share its residual c
     status: Consumed,
   }
   let leaf = @panelsaw.StockItem::new_remnant("L", parent, "B", 1, 500, 1000)
-  for width in [200, 220] {
+  // With a full-height leaf the absent parent needs additional width.
+  // Reducing the height by one lets its parent fill the 200-wide strip.
+  for
+    (width, height, valid) in [
+      (200, 1000, false),
+      (200, 999, true),
+      (220, 999, false),
+    ] {
     let x = {
-      ..@panelsaw.StockItem::new_remnant("X", root, "C", 1, width, 1000),
+      ..@panelsaw.StockItem::new_remnant("X", root, "C", 1, width, height),
       parent_stock_id: Some("M1"),
     }
     let y = {
-      ..@panelsaw.StockItem::new_remnant("Y", root, "D", 1, width, 1000),
+      ..@panelsaw.StockItem::new_remnant("Y", root, "D", 1, width, height),
       parent_stock_id: Some("M2"),
     }
     let items = [root, parent, leaf, x, y]
     assert_eq(
       @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
-      width == 200,
+      valid,
     )
     assert_eq(
       @panelsaw.validate_inventory_integrity({ items: items.rev(), }).is_empty(),
-      width == 200,
+      valid,
     )
     assert_true(
       @panelsaw.validate_inventory_integrity({
-        items: [root, parent, leaf, { ..x, status: Consumed, }, y],
+        items: [
+          root,
+          parent,
+          leaf,
+          { ..x, width: width + 2, status: Consumed, },
+          y,
+        ],
       }).is_empty(),
     )
   }
@@ -250,12 +263,12 @@ test "recovered ID cannot rebind a missing historical parent" {
 ///|
 test "unresolved joint history is diagnosed and cannot deliver" {
   let root = {
-    ..@panelsaw.StockItem::new_board("ROOT", 36, 1000, "OAK", 18),
+    ..@panelsaw.StockItem::new_board("ROOT", 56, 1000, "OAK", 18),
     status: Consumed,
   }
   let items = [root]
   for index in 0..<18 {
-    let width = if index < 2 { 10 } else { 1 }
+    let width = if index < 2 { 20 } else { 1 }
     let child = @panelsaw.StockItem::new_remnant(
       "C\{index}",
       root,
@@ -266,7 +279,7 @@ test "unresolved joint history is diagnosed and cannot deliver" {
     )
     items.push({ ..child, status: Consumed, })
   }
-  let widths = [6, 5, 3, 2, 2, 2]
+  let widths = [9, 8, 7, 5, 5, 4, 2]
   for _ in 0..<16 {
     widths.push(1)
   }
@@ -570,8 +583,8 @@ test "threshold slot count is independent of unrelated historical group count" {
 
 ///|
 test "missing-parent carriers match one physical child in both orders" {
-  // Exhaust all small leaves against a board partitioned into a 4x3
-  // consumed child, a 1x5 consumed child and an unused 4x2 strip.
+  // A 4x3 and a 1x5 require a 5x5 parent, so the old 5x5 origin
+  // cannot contain that missing generation. Give it a 5x6 control.
   for swap in [false, true] {
     let root = {
       ..@panelsaw.StockItem::new_board("ROOT", 5, 5, "OAK", 18),
@@ -605,14 +618,32 @@ test "missing-parent carriers match one physical child in both orders" {
           parent_stock_id: Some("PB"),
           status: Available,
         }
-        // Independent relaxation: enumeration of the two fixed carriers
-        // plus the residual area. No geometry beyond the known sizes.
-        let ok = (w <= 4 && h <= 3) || (w <= 1 && h <= 5) || w * h <= 8
+        let larger = if swap {
+          { ..root, width: 6, }
+        } else {
+          { ..root, height: 6, }
+        }
+        // Mandatory rejection if neither carrier fits and the loose residual
+        // area is exceeded. Require acceptance only with a concrete history:
+        // PB is cut from a carrier, or the 5 x 1 strip outside PA.
+        let in_a = w <= 4 && h <= 3
+        let in_b = w == 1 && h <= 5
+        let impossible = !in_a && !in_b && w * h > 13
+        let constructed = (in_a && w + h <= 5) ||
+          (in_b && h <= 3) ||
+          (h == 1 && w < 5)
         for items in [[root, a, b, leaf], [leaf, b, a, root]] {
-          assert_eq(
+          assert_false(
             @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
-            ok,
           )
+        }
+        for items in [[larger, a, b, leaf], [leaf, b, a, larger]] {
+          if impossible || constructed {
+            assert_eq(
+              @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
+              constructed,
+            )
+          }
         }
       }
     }
@@ -792,7 +823,17 @@ test "recovered stock is a strict descendant while a connected slot may be fille
   for
     (items, valid) in [
       ([root, child, twin], true),
-      ([root, child, detached], true),
+      ([root, child, detached], false),
+      ([root, child, { ..detached, height: 49, }], true),
+      (
+        [
+          root,
+          child,
+          { ..detached, height: 25, },
+          { ..detached, id: "D", source_node_id: Some(3), height: 25, },
+        ],
+        true,
+      ),
       ([root, consumed, equal_child], false),
       ([root, consumed, smaller], true),
       ([root, whole], false),

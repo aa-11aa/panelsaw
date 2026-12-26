@@ -2,6 +2,12 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## Unreleased
+
+- Check shared axis capacity for direct siblings, simultaneous available stock from the same origin, and stock forced into one residual slot. The check also catches sets of three or more rectangles that fit pairwise but cannot coexist.
+- Require room for a distinct missing parent between a known ancestor and its single child. Some previously accepted snapshots will now need corrected lineage. Zero-kerf siblings may still jointly fill their own parent.
+- Retry a failed tightest-slot assignment with the roomiest eligible slot first. This can verify larger histories without increasing the backtracking limits. An unverified assignment still blocks delivery.
+
 ## 0.1.3
 
 - Historical reusable stock must strictly shrink along at least one fixed axis. Same-parent sibling pairs must admit separation on one axis in their known parent or candidate ancestor. Zero-kerf siblings may fill their known parent; an absent intermediate parent still needs its own strict descent. Existing snapshots encoding unchanged transfers as new remnants need corrected records.

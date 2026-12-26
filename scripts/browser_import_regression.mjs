@@ -323,15 +323,23 @@ try {
       status: live ? "available" : "consumed", is_trimmed: true,
     });
     const observed = [];
-    for (const name of ["F1", "fit", "B4", "N10", "N10b", "F2"]) {
+    for (const name of ["F1", "fit", "B4", "N10", "N10b", "F2", "pending", "liveOverlap", "missingStep", "threeWide"]) {
       const root = { ...raw, width: 200, height: 200 };
       const items = [root];
-      if (name === "F2") {
+      if (name === "F2" || name === "pending") {
         root.width = 56;
         root.height = 1000;
-        for (let i = 0; i < 18; i++) items.push(child("C" + i, "R", i + 1, i < 2 ? 12 : 2, 1000));
-        [6, 5, 4, 3, 3, 3].forEach((w, i) => items.push(child("L" + i, "M" + i, 1, w, 999, true)));
+        const [big, small, widths] = name === "F2"
+          ? [12, 2, [6, 5, 4, 3, 3, 3]] : [20, 1, [9, 8, 7, 5, 5, 4, 2]];
+        for (let i = 0; i < 18; i++) items.push(child("C" + i, "R", i + 1, i < 2 ? big : small, 1000));
+        widths.forEach((w, i) => items.push(child("L" + i, "M" + i, 1, w, 999, true)));
         for (let i = 0; i < 16; i++) items.push(child("T" + i, "MT" + i, 1, 1, 900, true));
+      } else if (name === "liveOverlap") {
+        items.push(child("A", "MA", 1, 120, 120, true), child("B", "MB", 1, 120, 120, true));
+      } else if (name === "missingStep") {
+        items.push(child("A", "M", 1, 199, 200, true));
+      } else if (name === "threeWide") {
+        for (let i = 1; i <= 3; i++) items.push(child("L" + i, "R", i, 120, 68, i === 1));
       } else if (name === "F1" || name === "fit") {
         const h = name === "fit" ? 99 : 101;
         items.push(child("C", "R", 1, 120, 200), child("A", "M", 1, 80, h, true), child("B", "M", 2, 80, h));
@@ -351,12 +359,13 @@ try {
         await uploadText(JSON.stringify(doc));
         const rows = await cdp.ev("window.__PANELSAW_DEBUG__.lastResult.comparison.strategies");
         assert.equal(rows.length, 3);
-        assert.ok(rows.every(row => row.is_valid === (name === "fit") && row.delivered_part_count === (name === "fit" ? 1 : 0)));
+        const valid = name === "fit" || name === "F2";
+        assert.ok(rows.every(row => row.is_valid === valid && row.delivered_part_count === (valid ? 1 : 0)), name);
         const message = await cdp.ev("document.getElementById('canvas-alert').textContent");
-        if (name === "F2") {
+        if (name === "pending") {
           assert.ok(rows.every(row => row.abort_reason.startsWith("HistoryCapacityUnresolved:")));
           assert.match(message, /尚未证明无解/);
-        } else if (name !== "fit") {
+        } else if (!valid) {
           assert.match(message, /已证矛盾/);
         }
         observed.push([name, reverse, rows.map(row => row.delivered_part_count)]);
@@ -378,9 +387,12 @@ try {
     const batch = order.batches[0];
     batch.added_new_boards = [];
     batch.order.rules.kerf = 0;
-    for (const [width, height, reverse, expected] of [
-      [65, 70, false, 0], [65, 70, true, 0], [65, 60, false, 1], [80, 40, false, 1],
+    for (const [width, height, reverse, expected, originWidth] of [
+      [65, 70, false, 0, 100], [65, 70, true, 0, 100], [65, 60, false, 0, 100], [80, 40, false, 0, 100],
+      [65, 70, false, 0, 101], [65, 70, true, 0, 101], [65, 60, false, 1, 101], [80, 40, false, 1, 101],
     ]) {
+      // The two PA children need 100 x 100, so PA needs a strictly larger origin.
+      raw.width = originWidth;
       order.initial_inventory = [raw, remnant("C1", "PA", 1, 80, 60, "consumed"),
         remnant("C2", "PA", 2, 20, 100, "consumed"), remnant("L1", "PB", 2, width, height, "available")];
       if (reverse) order.initial_inventory.reverse();
@@ -392,7 +404,7 @@ try {
       assert.equal(rows.length, 3);
       assert.ok(rows.every(row => row.is_valid === (expected === 1) && row.delivered_part_count === expected));
     }
-    return { deliveries: [0, 0, 1, 1] };
+    return { deliveries: [0, 0, 0, 0, 0, 0, 1, 1] };
   });
 
   await check("disjoint stock items and direct-cut residual slots prevent phantom deliveries", async () => {

@@ -22,7 +22,9 @@ test "joint history distinguishes constructive, contradictory and unresolved cap
     capacities.push(1L)
     groups.push((1L, [i + 2]))
   }
-  assert_true(check_joint_history_capacity(groups, capacities) is Unresolved)
+  assert_false(greedy_history_fits(groups, capacities))
+  assert_true(greedy_history_fits(groups, capacities, spread=true))
+  assert_true(check_joint_history_capacity(groups, capacities) is Fits)
   let simple : Array[(Int64, Array[Int32])] = []
   for _ in 0..<24 {
     simple.push((1L, [0, 1]))
@@ -159,8 +161,8 @@ test "width threshold proves non-nesting with unequal areas and permits nesting 
 ///|
 test "large historical threshold without a constructive assignment remains unresolved" {
   let groups : Array[HistoricalFootprint] = []
-  let capacities = [10L, 10L]
-  for i, area in [6L, 5L, 3L, 2L, 2L, 2L] {
+  let capacities = [20L, 20L]
+  for i, area in [9L, 8L, 7L, 5L, 5L, 4L, 2L] {
     groups.push({
       id: "L\{i}",
       area,
@@ -189,10 +191,10 @@ test "large historical threshold without a constructive assignment remains unres
       slots: [i + 2],
     })
   }
-  // The small groups do not help the first six. Their necessary assignment
-  // exists (6+2+2 and 5+3+2), but the large active set defeats best fit.
+  // The small groups do not help the first seven. A placement exists
+  // (9+7+4 and 8+5+5+2), but neither greedy pass finds it.
   assert_true(
-    historical_scope_thresholds(groups, capacities, 36L) is Unresolved,
+    historical_scope_thresholds(groups, capacities, 56L) is Unresolved,
   )
 }
 
@@ -317,6 +319,10 @@ test "sibling sweep agrees with enumerated non-overlapping integer placements" {
               sibling_axis_conflict(sibling_width_order(rows), parent) is None,
               placed,
             )
+            assert_eq(
+              StockProjection::new(rows).bounds(parent) is Some(_),
+              placed,
+            )
           }
         }
       }
@@ -328,4 +334,39 @@ test "sibling sweep agrees with enumerated non-overlapping integer placements" {
   assert_true(
     sibling_axis_conflict(sibling_width_order([thin, a, b]), parent) is Some(_),
   )
+}
+
+///|
+test "projection never rejects three rectangles with a placement on a 4 by 4 grid" {
+  let parent = StockItem::new_board("R", 4, 4, "OAK", 18)
+  let shapes : Array[(StockItem, Array[Int32])] = []
+  for w in 1..<=4 {
+    for h in 1..<=4 {
+      let cells = []
+      for x in 0..<=(4 - w) {
+        for y in 0..<=(4 - h) {
+          let mut bits = 0
+          for i in 0..<w {
+            for j in 0..<h {
+              bits = bits | (1 << (4 * (y + j) + x + i))
+            }
+          }
+          cells.push(bits)
+        }
+      }
+      shapes.push((StockItem::new_remnant("L", parent, "S", 1, w, h), cells))
+    }
+  }
+  for (a, xs) in shapes {
+    for (b, ys) in shapes {
+      for (c, zs) in shapes {
+        let placed = xs.any(fn(x) {
+          ys.any(fn(y) { (x & y) == 0 && zs.any(fn(z) { ((x | y) & z) == 0 }) })
+        })
+        if placed {
+          assert_true(StockProjection::new([a, b, c]).bounds(parent) is Some(_))
+        }
+      }
+    }
+  }
 }

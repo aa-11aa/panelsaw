@@ -190,15 +190,19 @@ fn history_threshold_conflict(
 fn greedy_history_fits(
   groups : Array[(Int64, Array[Int32])],
   capacities : Array[Int64],
+  spread~ : Bool = false,
 ) -> Bool {
-  // A completed best-fit assignment is a constructive capacity certificate.
-  // It is cheap even for histories too large for exhaustive search.
+  // Both passes must place every group without exceeding any eligible slot.
   let remaining = capacities.copy()
   for (area, candidates) in groups {
     let mut best = -1
     for candidate in candidates {
       if remaining[candidate] >= area &&
-        (best < 0 || remaining[candidate] < remaining[best]) {
+        (
+          best < 0 ||
+          (spread && remaining[candidate] > remaining[best]) ||
+          (!spread && remaining[candidate] < remaining[best])
+        ) {
         best = candidate
       }
     }
@@ -211,6 +215,17 @@ fn greedy_history_fits(
 }
 
 ///|
+// A tight packing of the first few groups can strand a later one. Retry
+// from untouched capacities, preferring the slot with most room instead.
+fn constructive_history_fits(
+  groups : Array[(Int64, Array[Int32])],
+  capacities : Array[Int64],
+) -> Bool {
+  greedy_history_fits(groups, capacities) ||
+  greedy_history_fits(groups, capacities, spread=true)
+}
+
+///|
 fn check_joint_history_capacity(
   groups : Array[(Int64, Array[Int32])],
   capacities : Array[Int64],
@@ -218,7 +233,7 @@ fn check_joint_history_capacity(
   if history_threshold_conflict(groups, capacities) {
     return Impossible
   }
-  if greedy_history_fits(groups, capacities) {
+  if constructive_history_fits(groups, capacities) {
     return Fits
   }
   if groups.length() > 20 {
@@ -407,7 +422,7 @@ fn historical_threshold_capacity(
       if history_threshold_conflict(jobs, capacities) {
         return Impossible
       }
-      if !greedy_history_fits(jobs, capacities) {
+      if !constructive_history_fits(jobs, capacities) {
         if active.length() > 20 || slot_refs.length() > 128 {
           unresolved = true
         } else {
@@ -1876,14 +1891,20 @@ pub fn validate_inventory_integrity(
           let parent_area = stock_area(parent)
           if cum_area <= parent_area &&
             children.length() > 1 &&
-            sibling_axis_conflict(sibling_width_order(children), parent)
-            is Some((a, b)) {
+            StockProjection::new(children).bounds(parent) is None {
+            let detail = match
+              sibling_axis_conflict(sibling_width_order(children), parent) {
+              Some((a, b)) =>
+                "siblings \{a} and \{b} blocked on both axes under \{pid}"
+              None =>
+                "direct children exceed a shared span of \{parent.width} x \{parent.height}"
+            }
             issues.push(
               make_batch_issue(
                 ParentChildrenAreaExceeded,
-                "siblings separable on at least one fixed stock axis",
-                "siblings \{a} and \{b} blocked on both axes under \{pid}",
-                "Direct siblings cannot fit side by side on either axis of their parent.",
+                "disjoint siblings within the fixed axes of \{pid}",
+                detail,
+                "Direct siblings exceed a shared span of their parent.",
                 batch_id~,
                 stock_id=Some(pid),
                 board_id=Some(parent.origin_board_id),
@@ -2010,11 +2031,13 @@ pub fn validate_inventory_integrity(
           let mut active_sum = 0L
           let mut active_overflow = false
           let active_ids : Array[String] = []
+          let active_items : Array[StockItem] = []
           for item in inventory.items {
             if item.kind == ReusableRemnant &&
               item.status == Available &&
               item.origin_board_id == root_id {
               active_ids.push(item.id)
+              active_items.push(item)
               if !active_overflow {
                 match checked_add_i64(active_sum, stock_area(item)) {
                   Some(next) => active_sum = next
@@ -2035,6 +2058,23 @@ pub fn validate_inventory_integrity(
                 }
               }
             }
+          }
+          // All live leaves are disjoint, even across distinct missing parents.
+          if active_items.length() > 1 &&
+            !active_overflow &&
+            active_sum <= stock_area(root) &&
+            StockProjection::new(active_items).bounds(root) is None {
+            issues.push(
+              make_batch_issue(
+                ParentChildrenAreaExceeded,
+                "all available remnants fit the fixed axes of \{root_id}",
+                "available remnants exceed a shared span of \{root.width} x \{root.height}",
+                "Available stock must be disjoint even when its immediate parents differ.",
+                batch_id~,
+                stock_id=Some(root_id),
+                board_id=Some(root_id),
+              ),
+            )
           }
           // A disconnected sibling group requires at least the sum of its
           // direct children. If no consumed root child can contain the group,
@@ -2124,7 +2164,8 @@ pub fn validate_inventory_integrity(
             }
             let mut fit_count = 0
             let mut sole_ancestor = ""
-            let sorted_siblings = sibling_width_order(children)
+            let projection = StockProjection::new(children)
+            let sorted_siblings = projection.by_width
             let mut blocked_pair : (String, String, String)? = None
             let eligible : Array[Int32] = []
             for index, entry in free_nodes {
@@ -2143,23 +2184,13 @@ pub fn validate_inventory_integrity(
                 }
                 continue
               }
-              let mut dimensions_fit = width <= node.width &&
-                height <= node.height
-              // A missing parent placed in this residual slot must lie
-              // outside every recorded direct child. Nesting inside one of
-              // those children is tested separately through its own slot.
-              if dimensions_fit {
-                for known in direct_children.get(node.id).unwrap_or([]) {
-                  if width.to_int64() + known.width.to_int64() >
-                    node.width.to_int64() &&
-                    height.to_int64() + known.height.to_int64() >
-                    node.height.to_int64() {
-                    dimensions_fit = false
-                    break
-                  }
-                }
-              }
-              if dimensions_fit {
+              if missing_parent_fits(
+                  projection,
+                  group_area,
+                  node,
+                  remaining,
+                  direct_children.get(node.id).unwrap_or([]),
+                ) {
                 fit_count = fit_count + 1
                 sole_ancestor = node.id
                 eligible.push(index)
@@ -2203,26 +2234,9 @@ pub fn validate_inventory_integrity(
                 ),
               )
             }
-            let mut fits = false
-            for ancestor in known_children {
-              if ancestor.status != Consumed ||
-                group_area >= stock_area(ancestor) ||
-                (width == ancestor.width && height == ancestor.height) ||
-                sibling_axis_conflict(sorted_siblings, ancestor) is Some(_) {
-                continue
-              }
-              let mut dimensions_fit = true
-              for child in children {
-                if child.width > ancestor.width ||
-                  child.height > ancestor.height {
-                  dimensions_fit = false
-                }
-              }
-              if dimensions_fit {
-                fits = true
-              }
-            }
-            if !fits {
+            // Every non-root candidate is inside a connected root child.
+            // Reuse the same feasibility checks for this exclusion bound.
+            if !eligible.any(fn(index) { free_nodes[index].0.id != root_id }) {
               excluded[pid] = true
               if group_area > largest_group {
                 largest_group = group_area
@@ -2446,10 +2460,31 @@ pub fn validate_inventory_integrity(
             }
           }
           for (node, remaining) in free_nodes {
-            if historical_antichain_exceeds(
-                forced_rows.get(node.id).unwrap_or([]),
-                remaining,
-              ) {
+            let forced = forced_rows.get(node.id).unwrap_or([])
+            let available = forced.filter(fn(row) { row.status == Available })
+            if !available.is_empty() &&
+              (node.id != root_id || !known_children.is_empty()) {
+              // Recorded direct children consume separate material. Include
+              // them once, never their descendants as additional siblings.
+              for known in direct_children.get(node.id).unwrap_or([]) {
+                available.push(known)
+              }
+              if available.length() > 1 &&
+                StockProjection::new(available).bounds(node) is None {
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "forced live remnants fit outside existing children of \{node.id}",
+                    "forced stock exceeds the fixed axes of its connected ancestor",
+                    "The available remnants and known direct children cannot share this slot.",
+                    batch_id~,
+                    stock_id=Some(node.id),
+                    board_id=Some(root_id),
+                  ),
+                )
+              }
+            }
+            if historical_antichain_exceeds(forced, remaining) {
               issues.push(
                 make_batch_issue(
                   ParentChildrenAreaExceeded,
@@ -2680,7 +2715,8 @@ pub fn Inventory::filter_compatible(
 }
 
 ///|
-/// Trace the full material lineage chain starting from `stock_id` back through parent_stock_id.
+/// Follow the recorded lineage from the stock ID. When a parent is absent,
+/// the chain ends at that missing ID, which need not be the origin board.
 /// Returns `Ok([stock_id, parent_id, ..., root_id])` or `Err(LineageCycleDetected / StockNotFound)`.
 pub fn Inventory::trace_lineage(
   self : Inventory,

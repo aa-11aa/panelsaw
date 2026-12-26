@@ -102,6 +102,8 @@ valid=true err=0 cuts=1 parts_area=498500 kerf=1500
 
 ## Stage Scope, Limits & Interfaces
 
+- **Incomplete history**: Live remnants of the same board must be disjoint even across different parent IDs. Allow space for each missing cutting generation. A successful check only establishes the tested necessary conditions. If capacity remains unresolved, supply the missing parent and consumption records before retrying.
+
 - **`max_stages` scope**: applies to each stock item's single cut plan, not to an order or an original board's full lifecycle. A same-batch recovered remnant is a new stock and restarts at stage 1; the full origin-board chain may therefore exceed 2 or 3 stages. No origin-board lifecycle stage budget is provided.
 - **Stage 3 semantics**: The built-in planner's `max_stages=3` third stage is used only for trimming excess primary-span within strips (see `planner.mbt`); it is not a general third productive stage. The independent validator checks geometry, direction, stage limits and executability per tree and does not require the third stage to be one finished part + one remnant; a legal final cut with finished parts on both sides is accepted (the built-in planner may still return `Partial`). The original 2GCSP allows a final trimming stage; external solver configurations must be checked from their certificates, not only parameter names. External board-count comparisons are model-specific; no general superiority or fair-ranking claim is made.
 - **Heuristics**: all strategies are deterministic heuristics and do not guarantee global optimality. `Partial`/`NoPlanFound` do not prove mathematical infeasibility.
