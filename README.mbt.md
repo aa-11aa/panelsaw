@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.3`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.4`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.3`, MIT License). Use Option B if this version is unavailable in the registry.
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.4`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -21,7 +21,7 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Toolchain Requirements
 
-- **MoonBit**: `moonc >= 1.0.0-rc1` (verified on `moonc v1.0.0-rc2+ca74ebe6d` & `moon 0.1.20261207`).
+- **MoonBit**: `moonc >= 1.0.0-rc1` (CI pins RC2).
   ```bash
   curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "1.0.0-rc2+ca74ebe6d"
   ```
@@ -29,17 +29,17 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.3`)
+### Option A: Versioned Module Dependency (`0.1.4`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw
+moon add aa-11aa/panelsaw@0.1.4
 ```
 
-To pin version 0.1.3 in `moon.mod`:
+To pin version 0.1.4 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.3" }
+import { "aa-11aa/panelsaw@0.1.4" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -55,10 +55,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.3" }
+import { "aa-11aa/panelsaw@0.1.4" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.3` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.4` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```
