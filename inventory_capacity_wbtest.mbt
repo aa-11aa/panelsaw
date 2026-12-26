@@ -287,3 +287,45 @@ test "weighted stock antichain agrees with exhaustive four-item subsets" {
     }
   }
 }
+
+///|
+test "sibling sweep agrees with enumerated non-overlapping integer placements" {
+  let parent = StockItem::new_board("ROOT", 4, 4, "OAK", 18)
+  for aw in 1..<=4 {
+    for ah in 1..<=4 {
+      for bw in 1..<=4 {
+        for bh in 1..<=4 {
+          let mut placed = false
+          for ax in 0..<=(4 - aw) {
+            for ay in 0..<=(4 - ah) {
+              for bx in 0..<=(4 - bw) {
+                for by in 0..<=(4 - bh) {
+                  if ax + aw <= bx ||
+                    bx + bw <= ax ||
+                    ay + ah <= by ||
+                    by + bh <= ay {
+                    placed = true
+                  }
+                }
+              }
+            }
+          }
+          let a = StockItem::new_remnant("a", parent, "B", 1, aw, ah)
+          let b = StockItem::new_remnant("b", parent, "B", 2, bw, bh)
+          for rows in [[a, b], [b, a]] {
+            assert_eq(
+              sibling_axis_conflict(sibling_width_order(rows), parent) is None,
+              placed,
+            )
+          }
+        }
+      }
+    }
+  }
+  let thin = StockItem::new_remnant("thin", parent, "B", 1, 1, 4)
+  let a = StockItem::new_remnant("a", parent, "B", 2, 3, 3)
+  let b = StockItem::new_remnant("b", parent, "B", 3, 2, 2)
+  assert_true(
+    sibling_axis_conflict(sibling_width_order([thin, a, b]), parent) is Some(_),
+  )
+}

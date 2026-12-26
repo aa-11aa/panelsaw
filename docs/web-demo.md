@@ -2,6 +2,10 @@
 
 ## 1. Architecture
 
+The comparison view distinguishes a proven capacity contradiction from `HistoryCapacityUnresolved`. For unresolved stock, supply the missing parent and consumption records before retrying. Delivery is blocked while this decision is pending.
+
+For local browser tests use the Node.js version pinned in `.github/workflows/ci.yml` and set `PANELSAW_BROWSER` to the Chrome executable. A different Node installation on PATH can change native WebSocket availability and CDP behaviour. Record `node --version` and the browser build separately. The local verification here used Node.js v24.21.0; it gives no coverage guarantee for other Node versions.
+
 PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN application powered directly by the compiled **MoonBit standard linear-memory WebAssembly 1.0** module (`web_bridge.wasm`, about 450 KiB in the local 0.1.2 RC2 release build, zero external Wasm imports).
 
 - **MoonBit Wasm Engine (`web_bridge/`)**: Declared with `pkgtype(kind: "foreign_library")` and `#export_name` attributes (`in_reset`, `in_push_u16`, `run_op`, `out_len`, `out_get_u16`). Uses a lossless UTF-16 code-unit Int32 ABI with zero dependency on experimental Wasm-GC flags, designed for standard Wasm-capable browsers. The local candidate was verified in Chrome.

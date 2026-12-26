@@ -277,7 +277,11 @@ test "unresolved joint history is diagnosed and cannot deliver" {
       "MISSING-CUT",
       1,
       width,
-      1000,
+      if width == 1 {
+        900
+      } else {
+        999
+      },
     )
     items.push({ ..leaf, parent_stock_id: Some("M\{index}"), })
   }
@@ -643,7 +647,7 @@ test "residual slots exclude footprints blocked on both stock axes" {
         120,
         known_height / 2,
       )
-      items.push({ ..used, status: Consumed, parent_stock_id: Some("PA"), })
+      items.push({ ..used, status: Consumed, parent_stock_id: Some("C"), })
     }
     let live = @panelsaw.StockItem::new_remnant(
       "L", root, "B", 1, width, height,
@@ -721,6 +725,90 @@ test "disjoint leaf dimensions survive unrelated consumed sibling" {
       assert_eq(
         @panelsaw.validate_inventory_integrity({ items: order, }).is_empty(),
         width == 150,
+      )
+    }
+  }
+}
+
+///|
+test "missing sibling axis bound is applied to each candidate and both input orders" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 200, 200, "OAK", 18),
+    status: Consumed,
+  }
+  let connected = {
+    ..@panelsaw.StockItem::new_remnant("C", root, "FIRST", 1, 120, 200),
+    status: Consumed,
+  }
+  for height in [99, 100, 101] {
+    let a = {
+      ..@panelsaw.StockItem::new_remnant("A", root, "S", 1, 80, height),
+      parent_stock_id: Some("M"),
+    }
+    let b = {
+      ..@panelsaw.StockItem::new_remnant("B", root, "S", 2, 80, height),
+      parent_stock_id: Some("M"),
+      status: Consumed,
+    }
+    for rows in [[root, connected, a, b], [b, a, connected, root]] {
+      assert_eq(
+        @panelsaw.validate_inventory_integrity({ items: rows, }).is_empty(),
+        height <= 100,
+      )
+    }
+    // Direct children of C may exactly span its height, too.
+    let direct = [
+      { ..a, parent_stock_id: Some("C"), },
+      { ..b, parent_stock_id: Some("C"), },
+      root,
+      connected,
+    ]
+    assert_eq(
+      @panelsaw.validate_inventory_integrity({ items: direct, }).is_empty(),
+      height <= 100,
+    )
+  }
+}
+
+///|
+test "recovered stock is a strict descendant while a connected slot may be filled" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 100, 100, "OAK", 18),
+    status: Consumed,
+  }
+  let child = @panelsaw.StockItem::new_remnant("A", root, "CUT", 1, 100, 50)
+  let twin = @panelsaw.StockItem::new_remnant("B", root, "CUT", 2, 100, 50)
+  let consumed = { ..child, status: Consumed, }
+  let equal_child = @panelsaw.StockItem::new_remnant(
+    "G", consumed, "NEXT", 1, 100, 50,
+  )
+  let smaller = { ..equal_child, height: 49, }
+  let detached = {
+    ..twin,
+    parent_stock_id: Some("M"),
+    source_batch_id: "PAST",
+  }
+  let whole = { ..detached, width: 100, height: 100, }
+  for
+    (items, valid) in [
+      ([root, child, twin], true),
+      ([root, child, detached], true),
+      ([root, consumed, equal_child], false),
+      ([root, consumed, smaller], true),
+      ([root, whole], false),
+      (
+        [
+          root,
+          { ..child, parent_stock_id: Some("M"), source_batch_id: "PAST", },
+          detached,
+        ],
+        false,
+      ),
+    ] {
+    for rows in [items, items.rev()] {
+      assert_eq(
+        @panelsaw.validate_inventory_integrity({ items: rows, }).is_empty(),
+        valid,
       )
     }
   }

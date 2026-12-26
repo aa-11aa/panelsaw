@@ -200,7 +200,10 @@ test "phase6b23 inventory: known-root live sum, exact boundary, consumed middle"
     parent_stock_id: Some("MISSING"),
   }
   let exact : @panelsaw.Inventory = { items: [root, r1_missing, r2_missing], }
-  assert_eq(@panelsaw.validate_inventory_integrity(exact).length(), 0)
+  // The missing parent is distinct from the root and must itself be smaller.
+  assert_false(@panelsaw.validate_inventory_integrity(exact).is_empty())
+  let direct : @panelsaw.Inventory = { items: [root, r1, r2], }
+  assert_true(@panelsaw.validate_inventory_integrity(direct).is_empty())
 
   let over_child = @panelsaw.StockItem::new_remnant(
     "R3", root, "PRIOR", 4, 1, 1,

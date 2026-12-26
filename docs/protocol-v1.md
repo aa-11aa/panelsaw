@@ -75,6 +75,10 @@ Historical inventory with missing parents is accepted when the available constra
 
 ## 5. Quantitative Metrics Definitions (`strategy_comparison`)
 
+An admitted reusable remnant must shrink on at least one fixed stock axis from a known parent or known origin. A missing parent with an ID distinct from a known origin is a strict descendant too. Its siblings may collectively fill their own immediate parent, but that parent cannot have the full footprint of its connected ancestor. Exact residual-area fills remain possible. Two direct siblings whose widths and heights both sum beyond the respective host spans cannot share that host. This necessary test applies to each connected candidate, without assuming rotation or reconstructing missing geometry.
+
+Aborted comparisons retain the existing string `abort_reason`. A `HistoryCapacityUnresolved:` prefix means that a bounded check could not confirm a placement. Delivery remains blocked pending additional records. `ParentChildrenAreaExceeded:` and `RemnantExceedsParent:` identify proven capacity or dimension conflicts. No inference of order infeasibility follows from search exhaustion.
+
 For disconnected stock, a maximum-area antichain of individual fixed-axis dimensions supplies a necessary area bound on the origin and each forced residual slot. A missing parent's footprint cannot occupy the residual space outside a known direct child if the sum of widths and the sum of heights both exceed the containing board's spans. Separate eligible consumed descendants remain possible nesting sites. These tests do not reconstruct the missing cut geometry.
 
 Historical capacity uses a necessary containment test. The total sibling area and both axis spans must fit one consumed child simultaneously. Separate maxima from different children only provide one-axis exclusion bounds. The joint threshold sweep uses the component-wise minimum and distinct group sizes as witnesses (up to 32 anchors and one million group, carrier and slot visits per scope). Skipping optional witnesses weakens the bound. A pass leaves the historical geometry unproven.

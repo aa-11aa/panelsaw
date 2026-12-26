@@ -212,7 +212,11 @@ test "phase6b25 inventory: actual parent cycles remain rejected and legal chains
     ),
   )
   // Same-origin legal chain R1 -> R2 (R1 root B1; R2 child of R1).
-  let r2_ok : @panelsaw.StockItem = { ..r2, parent_stock_id: Some("R1"), }
+  let r2_ok : @panelsaw.StockItem = {
+    ..r2,
+    width: 299,
+    parent_stock_id: Some("R1"),
+  }
   let r1_ok : @panelsaw.StockItem = { ..r1, parent_stock_id: Some("B1"), }
   let chain : @panelsaw.Inventory = {
     items: [{ ..b, status: Consumed, }, r1_ok, r2_ok],

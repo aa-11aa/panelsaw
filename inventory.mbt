@@ -64,6 +64,52 @@ pub fn stock_area(item : StockItem) -> Int64 {
 }
 
 ///|
+// The incoming rows are sorted by descending width. As the second width
+// increases, the set of eligible first widths grows monotonically. Keep
+// two tallest distinct rows so a stock item never conflicts with itself.
+fn sibling_axis_conflict(
+  rows : Array[StockItem],
+  parent : StockItem,
+) -> (String, String)? {
+  let mut cursor = 0
+  let mut tallest = -1
+  let mut second = -1
+  for i = rows.length() - 1; i >= 0; i = i - 1 {
+    while cursor < rows.length() &&
+          rows[cursor].width.to_int64() + rows[i].width.to_int64() >
+          parent.width.to_int64() {
+      if tallest < 0 || rows[cursor].height > rows[tallest].height {
+        second = tallest
+        tallest = cursor
+      } else if second < 0 || rows[cursor].height > rows[second].height {
+        second = cursor
+      }
+      cursor = cursor + 1
+    }
+    let other = if tallest == i { second } else { tallest }
+    if other >= 0 &&
+      rows[other].height.to_int64() + rows[i].height.to_int64() >
+      parent.height.to_int64() {
+      return Some((rows[i].id, rows[other].id))
+    }
+  }
+  None
+}
+
+///|
+fn sibling_width_order(children : Array[StockItem]) -> Array[StockItem] {
+  let rows = children.copy()
+  rows.sort_by(fn(a, b) {
+    if a.width == b.width {
+      a.id.compare(b.id)
+    } else {
+      b.width.compare(a.width)
+    }
+  })
+  rows
+}
+
+///|
 priv enum HistoryCapacity {
   Fits
   Impossible
@@ -1486,15 +1532,16 @@ pub fn validate_inventory_integrity(
                   )
                 Consumed => ()
               }
-              if item.width > parent.width ||
+              if (item.width == parent.width && item.height == parent.height) ||
+                item.width > parent.width ||
                 item.height > parent.height ||
                 stock_area(item) > stock_area(parent) {
                 issues.push(
                   make_batch_issue(
                     RemnantExceedsParent,
-                    "dimensions <= parent \{parent.width}x\{parent.height}",
+                    "dimensions within parent \{parent.width}x\{parent.height}, strictly smaller on at least one axis",
                     "remnant \{item.width}x\{item.height}",
-                    "Child remnant dimensions or area exceed its known parent stock item.",
+                    "A child remnant must shrink on at least one stock axis and cannot exceed its known parent.",
                     batch_id~,
                     stock_id=Some(item.id),
                     board_id=Some(parent.origin_board_id),
@@ -1602,7 +1649,8 @@ pub fn validate_inventory_integrity(
                         )
                       Consumed => ()
                     }
-                    if item.width > root.width ||
+                    if (item.width == root.width && item.height == root.height) ||
+                      item.width > root.width ||
                       item.height > root.height ||
                       stock_area(item) > stock_area(root) {
                       issues.push(
@@ -1610,7 +1658,7 @@ pub fn validate_inventory_integrity(
                           RemnantExceedsParent,
                           "descendant dimensions/area <= known origin board \{root.id} \{root.width}x\{root.height}",
                           "remnant \{item.width}x\{item.height}",
-                          "Descendant remnant dimensions or area exceed its known origin board.",
+                          "A remnant must shrink on at least one axis from its known origin board.",
                           batch_id~,
                           stock_id=Some(item.id),
                           board_id=Some(root.id),
@@ -1826,6 +1874,22 @@ pub fn validate_inventory_integrity(
       match by_id.get(pid) {
         Some(parent) => {
           let parent_area = stock_area(parent)
+          if cum_area <= parent_area &&
+            children.length() > 1 &&
+            sibling_axis_conflict(sibling_width_order(children), parent)
+            is Some((a, b)) {
+            issues.push(
+              make_batch_issue(
+                ParentChildrenAreaExceeded,
+                "siblings separable on at least one fixed stock axis",
+                "siblings \{a} and \{b} blocked on both axes under \{pid}",
+                "Direct siblings cannot fit side by side on either axis of their parent.",
+                batch_id~,
+                stock_id=Some(pid),
+                board_id=Some(parent.origin_board_id),
+              ),
+            )
+          }
           if cum_area > parent_area {
             issues.push(
               make_batch_issue(
@@ -2060,10 +2124,23 @@ pub fn validate_inventory_integrity(
             }
             let mut fit_count = 0
             let mut sole_ancestor = ""
+            let sorted_siblings = sibling_width_order(children)
+            let mut blocked_pair : (String, String, String)? = None
             let eligible : Array[Int32] = []
             for index, entry in free_nodes {
               let (node, remaining) = entry
-              if group_area > remaining {
+              // pid is absent and hence distinct from every recorded node.
+              // Its children may fill pid, but pid itself must be a strict
+              // descendant of whichever connected node provides the slot.
+              if group_area > remaining ||
+                group_area >= stock_area(node) ||
+                (width == node.width && height == node.height) {
+                continue
+              }
+              if sibling_axis_conflict(sorted_siblings, node) is Some((a, b)) {
+                if blocked_pair is None {
+                  blocked_pair = Some((node.id, a, b))
+                }
                 continue
               }
               let mut dimensions_fit = width <= node.width &&
@@ -2109,12 +2186,17 @@ pub fn validate_inventory_integrity(
               forced_ancestor[pid] = sole_ancestor
             }
             if fit_count == 0 {
+              let evidence = match blocked_pair {
+                Some((node, a, b)) =>
+                  "siblings \{a} and \{b} cannot separate on either axis of \{node}; group area = \{group_area} mm^2"
+                None => "direct child area lower bound = \{group_area} mm^2"
+              }
               issues.push(
                 make_batch_issue(
                   ParentChildrenAreaExceeded,
-                  "missing parent \{pid} fits unused area of a connected consumed ancestor of root \{root_id}",
-                  "direct child area lower bound = \{group_area} mm^2",
-                  "Missing-parent sibling group cannot fit any remaining connected ancestor area.",
+                  "missing parent \{pid} fits a strictly larger connected consumed ancestor of root \{root_id} with separable siblings",
+                  evidence,
+                  "No connected ancestor meets the missing-parent group's area, axis and strict descent requirements.",
                   batch_id~,
                   stock_id=Some(pid),
                   board_id=Some(root_id),
@@ -2124,7 +2206,9 @@ pub fn validate_inventory_integrity(
             let mut fits = false
             for ancestor in known_children {
               if ancestor.status != Consumed ||
-                group_area > stock_area(ancestor) {
+                group_area >= stock_area(ancestor) ||
+                (width == ancestor.width && height == ancestor.height) ||
+                sibling_axis_conflict(sorted_siblings, ancestor) is Some(_) {
                 continue
               }
               let mut dimensions_fit = true

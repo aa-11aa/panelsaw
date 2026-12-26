@@ -281,8 +281,8 @@ try {
       const records = label === "p1"
         ? [["W0", "M0", 1, 28, 20], ["W1", "M0", 2, 24, 24], ["W2", "M2", 1, 26, 23],
           ["W3", "M1", 1, 21, 28], ["N1", "M1", 2, 45, 27]]
-        : [["R1", root.id, 1, 120, 200], ["C1", "PA", 1, 120, 100],
-          ["C2", "PA", 2, 120, 100], ["L1", "PB", 1, width, height]];
+        : [["R1", root.id, 1, 120, 200], ["C1", "R1", 1, 120, 100],
+          ["C2", "R1", 2, 120, 100], ["L1", "PB", 1, width, height]];
       const rows = records.map(([id, parent, node, w, h]) => ({
         ...root, id, kind: "reusable_remnant", parent_stock_id: parent, origin_board_id: root.id,
         source_batch_id: "CUT-" + parent, source_node_id: node, width: w, height: h,
@@ -297,7 +297,8 @@ try {
         const strategies = await cdp.ev("window.__PANELSAW_DEBUG__.lastResult.comparison.strategies");
         assert.deepEqual((await snapshot()).calls.map(call => call.op), [8]);
         assert.equal(strategies.length, 3);
-        assert.ok(strategies.every(row => row.is_valid === Boolean(expected) && row.delivered_part_count === expected));
+        assert.ok(strategies.every(row => row.is_valid === Boolean(expected) && row.delivered_part_count === expected),
+          JSON.stringify([label, reverse, strategies.map(row => [row.is_valid, row.delivered_part_count, row.abort_reason])]));
         if (!expected) {
           const firstCodes = await cdp.ev("Object.values(window.__PANELSAW_DEBUG__.lastResult.details).map(d => d.validation.result.issues[0].code)");
           assert.deepEqual(firstCodes, Array(3).fill("ParentChildrenAreaExceeded"));
@@ -306,6 +307,62 @@ try {
       }
     }
     return { outcomes };
+  });
+
+  await check("historical sibling blocking, strict descent and bounded search stay distinct", async () => {
+    await fresh();
+    const doc = JSON.parse(examples.cross);
+    doc.batches = doc.batches.slice(0, 1);
+    const batch = doc.batches[0];
+    batch.added_new_boards = [];
+    batch.order.rules.kerf = 0;
+    const raw = { ...doc.initial_inventory[0], id: "R", origin_board_id: "R", status: "consumed" };
+    const child = (id, parent, node, width, height, live = false) => ({
+      ...raw, id, kind: "reusable_remnant", parent_stock_id: parent,
+      source_batch_id: "HIST", source_node_id: node, width, height,
+      status: live ? "available" : "consumed", is_trimmed: true,
+    });
+    const observed = [];
+    for (const name of ["F1", "fit", "B4", "N10", "N10b", "F2"]) {
+      const root = { ...raw, width: 200, height: 200 };
+      const items = [root];
+      if (name === "F2") {
+        root.width = 56;
+        root.height = 1000;
+        for (let i = 0; i < 18; i++) items.push(child("C" + i, "R", i + 1, i < 2 ? 12 : 2, 1000));
+        [6, 5, 4, 3, 3, 3].forEach((w, i) => items.push(child("L" + i, "M" + i, 1, w, 999, true)));
+        for (let i = 0; i < 16; i++) items.push(child("T" + i, "MT" + i, 1, 1, 900, true));
+      } else if (name === "F1" || name === "fit") {
+        const h = name === "fit" ? 99 : 101;
+        items.push(child("C", "R", 1, 120, 200), child("A", "M", 1, 80, h, true), child("B", "M", 2, 80, h));
+      } else if (name === "B4") {
+        items.push(child("P", "R", 1, 200, 100), child("Q", "P", 1, 200, 100, true));
+      } else if (name === "N10") {
+        items.push(child("Q", "M", 1, 200, 200, true));
+      } else {
+        items.push(child("Q", "M", 1, 200, 100, true), child("Q2", "M", 2, 200, 100, true));
+      }
+      const usable = items.find(item => item.status === "available");
+      batch.order.parts = [{ ...batch.order.parts[0], width: usable.width, height: usable.height,
+        material: raw.material, thickness: raw.thickness, grain: raw.grain }];
+      for (const reverse of [false, true]) {
+        doc.initial_inventory = reverse ? [...items].reverse() : items;
+        await resetCalls();
+        await uploadText(JSON.stringify(doc));
+        const rows = await cdp.ev("window.__PANELSAW_DEBUG__.lastResult.comparison.strategies");
+        assert.equal(rows.length, 3);
+        assert.ok(rows.every(row => row.is_valid === (name === "fit") && row.delivered_part_count === (name === "fit" ? 1 : 0)));
+        const message = await cdp.ev("document.getElementById('canvas-alert').textContent");
+        if (name === "F2") {
+          assert.ok(rows.every(row => row.abort_reason.startsWith("HistoryCapacityUnresolved:")));
+          assert.match(message, /尚未证明无解/);
+        } else if (name !== "fit") {
+          assert.match(message, /已证矛盾/);
+        }
+        observed.push([name, reverse, rows.map(row => row.delivered_part_count)]);
+      }
+    }
+    return { observed };
   });
 
   await check("historical carrier dimensions belong to one consumed board", async () => {
@@ -347,11 +404,12 @@ try {
     batch.order.rules.kerf = 0;
     const board = { ...order.initial_inventory[0], status: "consumed" };
     const observed = [];
-    for (const [mode, w, h, expected] of [["p1",24,24,0], ["n4",130,90,0], ["control",80,90,1]]) {
+    for (const [mode, w, h, expected] of [["p1",24,24,0], ["n4",130,90,0], ["missingFull",80,90,0], ["control",80,90,1]]) {
       const raw = { ...board, width: mode === "p1" ? 50 : 200, height: mode === "p1" ? 40 : 200 };
       const inputs = mode === "p1"
         ? [["M0",1,28,20],["M0",2,24,24],["M2",1,26,23],["M1",1,21,28],["M1",2,45,27]]
-        : [[raw.id,1,120,200],["PA",1,120,100],["PA",2,120,100],["PB",1,w,h]];
+        : [[raw.id,1,120,200],["R0",1,120,100],["R0",2,120,100],["PB",1,w,h]];
+      if (mode === "missingFull") inputs[1][0] = inputs[2][0] = "PA";
       const items = inputs.map(([pid, node, width, height], i) => ({
         ...raw, id: "R" + i, kind: "reusable_remnant", parent_stock_id: pid, origin_board_id: raw.id,
         source_batch_id: "CUT-" + pid, source_node_id: node, width, height,

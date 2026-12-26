@@ -1072,6 +1072,16 @@ function buildRemnantDiagnostic(exec) {
       issues,
     };
   }
+  if (exec.abort_reason?.startsWith("HistoryCapacityUnresolved:")) {
+    return {
+      category: "历史容量未决",
+      badgeKind: "warn",
+      badgeText: "历史容量未决 · 已阻止交付",
+      summary: "HistoryCapacityUnresolved：搜索预算内未能核实余槽分配。请补充父板及领用记录；尚未证明无解。",
+      details: scrapReasons,
+      issues,
+    };
+  }
   if (invIssue) {
     return {
       category: "库存状态或来源不一致",
@@ -1337,12 +1347,22 @@ function syncCompareCanvas() {
   const pickedRow = cmp.strategies.find((s) => s.stock_strategy === state.selectedCompareStrategy) || cmp.strategies[0];
   state.selectedCompareStrategy = pickedRow.stock_strategy;
 
+  const reason = pickedRow.abort_reason || "";
+  const unresolved = reason.startsWith("HistoryCapacityUnresolved:");
+  const contradiction = reason.startsWith("ParentChildrenAreaExceeded:") ||
+    reason.startsWith("RemnantExceedsParent:");
+  const abortText = unresolved
+    ? "HistoryCapacityUnresolved：预算内未能确认历史余量分配，已阻止交付。请补齐缺失父板与领用记录后复核；尚未证明无解。"
+    : contradiction ? "库存容量或尺寸已证矛盾，已阻止交付。请核对父子尺寸与库存来源。" + reason
+    : reason || "无可行方案";
   // Early-abort check (Section 10.1)
   if (isCross && pickedRow.aborted) {
-    setValidBadge("err", "跨批次提前中止");
+    setValidBadge(unresolved ? "warn" : "err",
+      unresolved ? "跨批次提前中止 · 历史容量未决" :
+      contradiction ? "跨批次提前中止 · 库存矛盾" : "跨批次提前中止");
     showCanvasAlert(
       "err",
-      `跨批次提前中止：计划 ${pickedRow.planned_batch_count} 批，已尝试 ${pickedRow.executed_batch_count} 批；失败批次 [${pickedRow.failed_batch_id}]；尚未执行批次 [${(pickedRow.skipped_batch_ids || []).join(", ") || "无"}]；原因：${pickedRow.abort_reason || "无可行方案"}。`,
+      `跨批次提前中止：计划 ${pickedRow.planned_batch_count} 批，已尝试 ${pickedRow.executed_batch_count} 批；失败批次 [${pickedRow.failed_batch_id}]；尚未执行批次 [${(pickedRow.skipped_batch_ids || []).join(", ") || "无"}]；原因：${abortText}`,
     );
   } else if (!cmp.best_strategy_id) {
     setValidBadge("warn", "无可行推荐方案");
@@ -1365,7 +1385,7 @@ function syncCompareCanvas() {
       <div class="ledger-row"><span>已尝试批次数</span><span class="mono">${pickedRow.executed_batch_count}</span></div>
       <div class="ledger-row"><span>失败批次</span><span class="mono">${escHtml(pickedRow.failed_batch_id || "—")}</span></div>
       <div class="ledger-row"><span>尚未执行批次</span><span class="mono">${escHtml((pickedRow.skipped_batch_ids || []).join(", ") || "无")}</span></div>
-      <div style="margin-top:4px;font-size:11px;">${escHtml(pickedRow.abort_reason || "")}</div>
+      <div style="margin-top:4px;font-size:11px;">${escHtml(abortText)}</div>
     </div>`;
   }
 

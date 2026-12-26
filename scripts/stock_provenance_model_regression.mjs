@@ -101,8 +101,9 @@ function referenceValid(actualBoards, r1Origin, r1Parent, r2Origin, r2Parent) {
 function makeCase(boardCfg, o1, p1, o2, p2, reversed) {
   const items = [];
   for (const b of boardCfg.actual) items.push(newBoard(b));
-  items.push(remnant("R1", 2, o1, p1));
-  items.push(remnant("R2", 3, o2, p2));
+  // Isolate the role oracle from positive-cut shrinkage on known edges.
+  items.push({ ...remnant("R1", 2, o1, p1), width: p1 === "R2" ? 396 : 397 });
+  items.push({ ...remnant("R2", 3, o2, p2), width: p2 === "R1" ? 396 : 397 });
   if (reversed) items.reverse();
   const doc = orderFor();
   doc.opening_inventory = items;

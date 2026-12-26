@@ -4,6 +4,9 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 ## Local maintenance after 0.1.2 (unreleased)
 
+- Historical reusable stock must strictly shrink along at least one fixed axis. Same-parent sibling pairs must admit separation on one axis in their known parent or candidate ancestor. Zero-kerf siblings may fill their known parent; an absent intermediate parent still needs its own strict descent. Existing snapshots encoding unchanged transfers as new remnants need corrected records.
+- Comparison and Web diagnostics distinguish pending capacity verification from established inventory contradictions while retaining protocol v1.
+
 - Apply a weighted dimension antichain lower bound to known origins and forced residual slots, and exclude impossible placements outside recorded direct children on both stock axes.
 
 - Bound provably disjoint historical stock by its maximum weighted dimension antichain and exclude disconnected groups blocked on both axes by a known direct child. Preserve legal descendant slots and exact-fit boundaries.

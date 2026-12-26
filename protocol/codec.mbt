@@ -3427,7 +3427,15 @@ pub fn compare_cross_batch_strategies(
         failed_batch_id = Some(b.order.batch_id)
         abort_reason = Some(
           if plan.status == InvalidInput {
-            "Batch \{b.order.batch_id} has invalid input."
+            match plan.input_issues.get(0) {
+              Some(issue) if issue.code == HistoryCapacityUnresolved =>
+                "HistoryCapacityUnresolved: batch \{b.order.batch_id} needs more stock lineage to verify capacity within the search budget. Infeasibility is unproven."
+              Some(issue) if issue.code == ParentChildrenAreaExceeded =>
+                "ParentChildrenAreaExceeded: batch \{b.order.batch_id} has a proven inventory capacity conflict."
+              Some(issue) if issue.code == RemnantExceedsParent =>
+                "RemnantExceedsParent: batch \{b.order.batch_id} violates parent stock dimensions."
+              _ => "Batch \{b.order.batch_id} has invalid input."
+            }
           } else if plan.status == NoPlanFound {
             "Batch \{b.order.batch_id} found no feasible cutting plan for current stock; remaining batches skipped."
           } else {
