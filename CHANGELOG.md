@@ -4,6 +4,10 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 ## Local maintenance after 0.1.2 (unreleased)
 
+- Apply a weighted dimension antichain lower bound to known origins and forced residual slots, and exclude impossible placements outside recorded direct children on both stock axes.
+
+- Bound provably disjoint historical stock by its maximum weighted dimension antichain and exclude disconnected groups blocked on both axes by a known direct child. Preserve legal descendant slots and exact-fit boundaries.
+
 - Historical nesting requires a single recorded consumed child to meet area, width and height together. Joint threshold checks supplement the scalar bounds at the root and within forced residual slots.
 - Static preview and browser test servers use canonical directory containment and listen on IPv4 loopback. Documentation clarifies command-line and browser input differences, explicit retrimming and download formats.
 

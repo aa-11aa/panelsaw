@@ -89,6 +89,10 @@ moon run --target js cmd/panelsaw -- compare --input examples/case_e_cross_batch
 
 ### Automated CLI Regression Suite
 
+From the repository root, reproduce the fixed planning workload with `moon run --target js cmd/main` and `moon run --target wasm cmd/main`. Compare the two outputs. The built-in 120 scenarios use two batches and three stock strategies with vertical-first cuts. Replay and area accounting cover the 702 complete or partial plans among 720 runs. These synthetic cases measure consistency on the included workload, not industrial performance or global optimality.
+
+For historical stock, run `moon test --target js` and `moon test --target wasm`. The exhaustive small reference enumerates 6,561 ordered four-item samples from nine width/height combinations and checks all 15 nonempty subsets per sample against the area bound. To reproduce the separate 432-case provenance-role suite, run `moon build --target js` followed by `node scripts/stock_provenance_model_regression.mjs`. That suite checks identity and lineage constraints, not geometric packing.
+
 ```bash
 moon build --target js
 node scripts/cli_regression.mjs

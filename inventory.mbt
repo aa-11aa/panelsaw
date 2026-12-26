@@ -196,6 +196,58 @@ priv struct HistoricalFootprint {
 }
 
 ///|
+// Along a lineage both fixed-axis dimensions are non-increasing. After
+// sorting by increasing width (then height), a strictly decreasing height
+// subsequence is therefore disjoint, even when the parent links are missing.
+// Prefix maxima in a Fenwick tree give the heaviest such subsequence.
+fn historical_antichain_exceeds(
+  rows : Array[StockItem],
+  capacity : Int64,
+) -> Bool {
+  if rows.length() < 2 || capacity < 0L {
+    return false
+  }
+  let sorted = rows.copy()
+  sorted.sort_by(fn(a, b) {
+    if a.width == b.width {
+      a.height.compare(b.height)
+    } else {
+      a.width.compare(b.width)
+    }
+  })
+  let heights = sorted.map(fn(row) { row.height })
+  heights.sort_by(fn(a, b) { b.compare(a) })
+  let rank : Map[Int32, Int32] = Map([])
+  for i, h in heights {
+    rank[h] = i + 1
+  }
+  let best = Array::make(rows.length() + 1, 0L)
+  for row in sorted {
+    let area = stock_area(row)
+    if area <= 0L {
+      continue
+    }
+    let pos = rank[row.height]
+    let mut prefix = 0L
+    let mut i = pos - 1
+    while i > 0 {
+      prefix = prefix.max(best[i])
+      i = i - (i & -i)
+    }
+    if area > capacity - prefix {
+      return true
+    }
+    let next = prefix + area
+    i = pos
+    while i < best.length() {
+      best[i] = best[i].max(next)
+      i = i + (i & -i)
+    }
+  }
+  false
+}
+
+///|
 // Sweep t downward. A group occupies the interval carrier < t <= size.
 // Every two simultaneously active groups are unable to contain one another.
 // Removal events precede additions at equal t because the lower end is open.
@@ -1875,6 +1927,22 @@ pub fn validate_inventory_integrity(
     match by_id.get(root_id) {
       Some(root) =>
         if root.kind == NewBoard {
+          if historical_antichain_exceeds(
+              origin_children.get(root_id).unwrap_or([]),
+              stock_area(root),
+            ) {
+            issues.push(
+              make_batch_issue(
+                ParentChildrenAreaExceeded,
+                "axis-incomparable stock fits the origin board area",
+                "strict dimension antichain exceeds root capacity",
+                "Historical items that cannot be ancestors of one another exceed the origin board area.",
+                batch_id~,
+                stock_id=Some(root_id),
+                board_id=Some(root_id),
+              ),
+            )
+          }
           let mut active_sum = 0L
           let mut active_overflow = false
           let active_ids : Array[String] = []
@@ -1998,10 +2066,20 @@ pub fn validate_inventory_integrity(
               if group_area > remaining {
                 continue
               }
-              let mut dimensions_fit = true
-              for child in children {
-                if child.width > node.width || child.height > node.height {
-                  dimensions_fit = false
+              let mut dimensions_fit = width <= node.width &&
+                height <= node.height
+              // A missing parent placed in this residual slot must lie
+              // outside every recorded direct child. Nesting inside one of
+              // those children is tested separately through its own slot.
+              if dimensions_fit {
+                for known in direct_children.get(node.id).unwrap_or([]) {
+                  if width.to_int64() + known.width.to_int64() >
+                    node.width.to_int64() &&
+                    height.to_int64() + known.height.to_int64() >
+                    node.height.to_int64() {
+                    dimensions_fit = false
+                    break
+                  }
                 }
               }
               if dimensions_fit {
@@ -2262,7 +2340,44 @@ pub fn validate_inventory_integrity(
                 )
             }
           }
+          // Every known descendant of a forced missing-parent group shares
+          // its residual slot. Keep unrelated connected items out of this
+          // bound: their direct-child areas were already subtracted.
+          let forced_rows : Map[String, Array[StockItem]] = Map([])
+          for pid, ancestor in forced_ancestor {
+            let stack = direct_children.get(pid).unwrap_or([]).copy()
+            let visited : Map[String, Bool] = Map([])
+            while stack.pop() is Some(row) {
+              if visited.contains(row.id) {
+                continue
+              }
+              visited[row.id] = true
+              match forced_rows.get(ancestor) {
+                Some(rows) => rows.push(row)
+                None => forced_rows[ancestor] = [row]
+              }
+              for child in direct_children.get(row.id).unwrap_or([]) {
+                stack.push(child)
+              }
+            }
+          }
           for (node, remaining) in free_nodes {
+            if historical_antichain_exceeds(
+                forced_rows.get(node.id).unwrap_or([]),
+                remaining,
+              ) {
+              issues.push(
+                make_batch_issue(
+                  ParentChildrenAreaExceeded,
+                  "disjoint historical items fit the forced residual slot",
+                  "strict dimension antichain exceeds residual capacity",
+                  "Mutually incomparable items exceed their shared residual slot.",
+                  batch_id~,
+                  stock_id=Some(node.id),
+                  board_id=Some(root_id),
+                ),
+              )
+            }
             let forced_area = forced_live.get(node.id).unwrap_or(0L)
             if forced_area > remaining {
               issues.push(

@@ -242,3 +242,48 @@ test "joint carrier sweep keeps dimensions and area on a single consumed child" 
     )
   }
 }
+
+///|
+test "weighted stock antichain agrees with exhaustive four-item subsets" {
+  let shapes : Array[StockItem] = []
+  for width in 1..<=3 {
+    for height in 1..<=3 {
+      shapes.push(StockItem::new_board("B", width, height, "OAK", 18))
+    }
+  }
+  for a in shapes {
+    for b in shapes {
+      for c in shapes {
+        for d in shapes {
+          let rows = [a, b, c, d]
+          let mut maximum = 0L
+          for mask in 1..<16 {
+            let mut area = 0L
+            let mut exclusive = true
+            for i, x in rows {
+              if (mask & (1 << i)) == 0 {
+                continue
+              }
+              area = area + x.width.to_int64() * x.height.to_int64()
+              for j in 0..<i {
+                if (mask & (1 << j)) == 0 {
+                  continue
+                }
+                let y = rows[j]
+                if (x.width <= y.width && x.height <= y.height) ||
+                  (y.width <= x.width && y.height <= x.height) {
+                  exclusive = false
+                }
+              }
+            }
+            if exclusive {
+              maximum = maximum.max(area)
+            }
+          }
+          assert_false(historical_antichain_exceeds(rows, maximum))
+          assert_true(historical_antichain_exceeds(rows, maximum - 1L))
+        }
+      }
+    }
+  }
+}

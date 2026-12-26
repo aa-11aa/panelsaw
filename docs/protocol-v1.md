@@ -75,6 +75,8 @@ Historical inventory with missing parents is accepted when the available constra
 
 ## 5. Quantitative Metrics Definitions (`strategy_comparison`)
 
+For disconnected stock, a maximum-area antichain of individual fixed-axis dimensions supplies a necessary area bound on the origin and each forced residual slot. A missing parent's footprint cannot occupy the residual space outside a known direct child if the sum of widths and the sum of heights both exceed the containing board's spans. Separate eligible consumed descendants remain possible nesting sites. These tests do not reconstruct the missing cut geometry.
+
 Historical capacity uses a necessary containment test. The total sibling area and both axis spans must fit one consumed child simultaneously. Separate maxima from different children only provide one-axis exclusion bounds. The joint threshold sweep uses the component-wise minimum and distinct group sizes as witnesses (up to 32 anchors and one million group, carrier and slot visits per scope). Skipping optional witnesses weakens the bound. A pass leaves the historical geometry unproven.
 
 - **Single-batch material utilization** (`single_batch_utilization`):

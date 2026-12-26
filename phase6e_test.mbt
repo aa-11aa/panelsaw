@@ -614,3 +614,114 @@ test "missing-parent carriers match one physical child in both orders" {
     }
   }
 }
+
+///|
+test "residual slots exclude footprints blocked on both stock axes" {
+  for
+    (known_height, width, height, valid) in [
+      (200, 130, 90, false),
+      (200, 80, 90, true),
+      (200, 110, 90, true),
+      (100, 130, 100, true),
+      (100, 130, 101, false),
+    ] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("R", 200, 200, "OAK", 18),
+      status: Consumed,
+    }
+    let known = {
+      ..@panelsaw.StockItem::new_remnant("C", root, "CUT", 1, 120, known_height),
+      status: Consumed,
+    }
+    let items = [root, known]
+    for i in 0..<2 {
+      let used = @panelsaw.StockItem::new_remnant(
+        "U\{i}",
+        root,
+        "A",
+        i + 1,
+        120,
+        known_height / 2,
+      )
+      items.push({ ..used, status: Consumed, parent_stock_id: Some("PA"), })
+    }
+    let live = @panelsaw.StockItem::new_remnant(
+      "L", root, "B", 1, width, height,
+    )
+    items.push({ ..live, parent_stock_id: Some("PB"), })
+    for order in [items, items.rev()] {
+      assert_eq(
+        @panelsaw.validate_inventory_integrity({ items: order, }).is_empty(),
+        valid,
+      )
+    }
+  }
+}
+
+///|
+test "disjoint leaf dimensions survive unrelated consumed sibling" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("B", 50, 40, "OAK", 18),
+    status: Consumed,
+  }
+  let items = [root]
+  for i, pair in [(28, 20), (24, 24), (26, 23), (21, 28), (45, 27)] {
+    let item = @panelsaw.StockItem::new_remnant(
+      "W\{i}",
+      root,
+      "H",
+      i + 1,
+      pair.0,
+      pair.1,
+    )
+    items.push({
+      ..item,
+      status: if i == 1 {
+        Available
+      } else {
+        Consumed
+      },
+      parent_stock_id: Some(
+        if i < 2 {
+          "M0"
+        } else if i == 2 {
+          "M2"
+        } else {
+          "M1"
+        },
+      ),
+    })
+  }
+  for rows in [items, items.rev()] {
+    assert_false(
+      @panelsaw.validate_inventory_integrity({ items: rows, }).is_empty(),
+    )
+  }
+  for width in [50, 150] {
+    let wider = { ..root, width: width + 50, }
+    let left = {
+      ..@panelsaw.StockItem::new_remnant("LEFT", wider, "CUT", 1, width, 40),
+      status: Consumed,
+    }
+    let right = {
+      ..@panelsaw.StockItem::new_remnant("RIGHT", wider, "CUT", 2, 50, 40),
+      status: Consumed,
+    }
+    let used = {
+      ..@panelsaw.StockItem::new_remnant("USED", right, "NEXT", 1, 40, 40),
+      status: Available,
+    }
+    let rows = [wider, left, right, used]
+    for i, row in items {
+      if i > 0 {
+        rows.push(row)
+      }
+    }
+    for order in [rows, rows.rev()] {
+      assert_eq(
+        @panelsaw.validate_inventory_integrity({ items: order, }).is_empty(),
+        width == 150,
+      )
+    }
+  }
+}
