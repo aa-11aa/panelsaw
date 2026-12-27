@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  MOONBIT_VERSION: "1.0.0-rc2+ca74ebe6d"
+  MOONBIT_VERSION: "1.0.0-rc3+59b6157b9"
   NODE_VERSION: "24.21.0"
 
 permissions:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           moon version --all
-          moonc -v | grep -F "v1.0.0-rc2+ca74ebe6d"
-          test "$(node --version)" = "v24.21.0"
+          moonc -v | grep -F "v$MOONBIT_VERSION "
+          test "$(node --version)" = "v$NODE_VERSION"
           moon build --target wasm --release
           node scripts/build_web.mjs
 

@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.4`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.5`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.4`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.5`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -21,25 +21,25 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Toolchain Requirements
 
-- **MoonBit**: `moonc >= 1.0.0-rc1` (CI pins RC2).
+- **MoonBit**: `moonc >= 1.0.0-rc3` (CI pins RC3).
   ```bash
-  curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "1.0.0-rc2+ca74ebe6d"
+  curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "1.0.0-rc3+59b6157b9"
   ```
 - **Node.js**: `22+` (verified & pinned in CI on `v24.21.0`).
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.4`)
+### Option A: Versioned Module Dependency (`0.1.5`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.4
+moon add aa-11aa/panelsaw@0.1.5
 ```
 
-To pin version 0.1.4 in `moon.mod`:
+To pin version 0.1.5 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.4" }
+import { "aa-11aa/panelsaw@0.1.5" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -55,10 +55,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.4" }
+import { "aa-11aa/panelsaw@0.1.5" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.4` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.5` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```
@@ -120,7 +120,7 @@ valid=true err=0 cuts=1 parts_area=498500 kerf=1500
 - **Case E (Cross-Batch 3-Strategy Comparison)**: On this specific 2-batch case, `RemnantFirst` achieves `90.00%` cross-batch utilization (`450,000 / 500,000` external input) vs `45.00%` (`450,000 / 1,000,000`) for `BestFit` and `NewStockFirst`. Case-specific result; not a universal improvement claim.
 - **Batch Suite**: `120` distinct ID-free business scenarios × `2` batches × `3` stock strategies (VerticalFirst only) = `720` planning runs: 682 Complete, 20 Partial, 18 NoPlanFound. Independent replay and area accounting passed on all 702 Complete/Partial plans. Partial and NoPlanFound leave order feasibility unproven. The built-in third stage trims excess spans only.
 
-## Verification Commands (`moonc >= 1.0.0-rc1`, verified on `v1.0.0-rc2`)
+## Verification Commands (MoonBit RC3)
 
 ```bash
 moon check --target js --deny-warn

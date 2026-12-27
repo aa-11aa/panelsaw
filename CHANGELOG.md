@@ -2,6 +2,12 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.5
+
+- Pin the compiler to MoonBit RC3 in CI and the web deployment. Check the library on Linux, Windows and macOS.
+- Exercise 72 single-cut orders with independent area calculations across both axes. Reject a changed kerf against the original rules. Check recovery at the width, height and area boundaries with and without grain.
+- Keep the planner, validator, public API, scoring and JSON Protocol v1 unchanged.
+
 ## 0.1.4
 
 - Check shared axis capacity for direct siblings, simultaneous available stock from the same origin, and stock forced into one residual slot. The check also catches sets of three or more rectangles that fit pairwise but cannot coexist.
