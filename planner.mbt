@@ -254,6 +254,51 @@ fn PlannerBuilder::mark_finished(
 }
 
 ///|
+/// Select the narrowest legal trim, then the smallest remaining secondary span.
+/// The caller decides whether the direction change fits the stage budget.
+fn try_trimmed_placement(
+  strips : Array[PlannedStrip],
+  part_id : String,
+  candidates : Array[(Int32, Int32, Bool)],
+  kerf : Int32,
+) -> Bool {
+  let mut best : (PlannedStrip, Int32, Int32, Bool)? = None
+  let mut best_waste = MAX_DIMENSION + 1
+  let mut best_remaining = MAX_DIMENSION + 1
+  for strip in strips {
+    for candidate in candidates {
+      let (primary, secondary, rotated) = candidate
+      if primary < strip.primary_span &&
+        can_fit_span(primary, strip.primary_span, kerf) &&
+        can_fit_span(secondary, strip.remaining_secondary, kerf) {
+        let waste = strip.primary_span - primary
+        let remaining = remaining_after_fit(
+          secondary,
+          strip.remaining_secondary,
+          kerf,
+        )
+        if waste < best_waste ||
+          (waste == best_waste && remaining < best_remaining) {
+          best = Some((strip, primary, secondary, rotated))
+          best_waste = waste
+          best_remaining = remaining
+        }
+      }
+    }
+  }
+  guard best is Some((strip, primary, secondary, rotated)) else { return false }
+  strip.cells.push({
+    part_id,
+    rotated,
+    primary_span: primary,
+    secondary_span: secondary,
+    node_id: -1,
+  })
+  strip.remaining_secondary = best_remaining
+  true
+}
+
+///|
 /// Plan staged guillotine cuts for a single board using the chosen deterministic strategy.
 pub fn plan_cuts(
   board : Board,
@@ -324,6 +369,7 @@ pub fn plan_cuts(
   let strips : Array[PlannedStrip] = []
   let mut remaining_primary = board_primary
   let unplaced : Array[String] = []
+  let deferred : Array[Part] = []
   let mut placed_count = 0
 
   for part in sorted_parts {
@@ -378,61 +424,10 @@ pub fn plan_cuts(
       }
     }
 
-    // 2. If 3-stage cutting is enabled, try placing into an existing wider strip
-    //    (requires a Stage-3 trim cut: p_span + kerf < strip.primary_span).
-    //    Pick minimum primary waste, breaking ties by minimum remaining secondary span.
-    if allow_stage3 {
-      let mut best_s3_strip = -1
-      let mut best_s3_waste = MAX_DIMENSION + 1
-      let mut best_s3_rem_sec = MAX_DIMENSION + 1
-      let mut best_s3_cand : (Int32, Int32, Bool)? = None
-
-      for si = 0; si < strips.length(); si = si + 1 {
-        let strip = strips[si]
-        for cand in cands {
-          let (p_span, s_span, rot) = cand
-          if p_span < strip.primary_span &&
-            can_fit_span(p_span, strip.primary_span, kerf) &&
-            can_fit_span(s_span, strip.remaining_secondary, kerf) {
-            let waste = strip.primary_span - p_span
-            let rem_after = remaining_after_fit(
-              s_span,
-              strip.remaining_secondary,
-              kerf,
-            )
-            if waste < best_s3_waste ||
-              (waste == best_s3_waste && rem_after < best_s3_rem_sec) {
-              best_s3_waste = waste
-              best_s3_rem_sec = rem_after
-              best_s3_strip = si
-              best_s3_cand = Some((p_span, s_span, rot))
-            }
-          }
-        }
-      }
-
-      if best_s3_strip >= 0 {
-        match best_s3_cand {
-          Some((p_span, s_span, rot)) => {
-            let strip = strips[best_s3_strip]
-            strip.cells.push({
-              part_id: part.id,
-              rotated: rot,
-              primary_span: p_span,
-              secondary_span: s_span,
-              node_id: -1,
-            })
-            strip.remaining_secondary = remaining_after_fit(
-              s_span,
-              strip.remaining_secondary,
-              kerf,
-            )
-            placed_count = placed_count + 1
-            continue
-          }
-          None => ()
-        }
-      }
+    // 2. Three stages always leave room for a final trimming pass.
+    if allow_stage3 && try_trimmed_placement(strips, part.id, cands, kerf) {
+      placed_count = placed_count + 1
+      continue
     }
 
     // 3. Otherwise, open a new Stage-1 strip from remaining board primary span.
@@ -466,6 +461,22 @@ pub fn plan_cuts(
     }
 
     if !opened {
+      if !allow_stage3 && strips is [only] && only.primary_span == board_primary {
+        // No strip cut was needed or can be added. Reserve room for all exact
+        // matches (including rotated ones) before trying narrower cells.
+        deferred.push(part)
+      } else {
+        unplaced.push(part.id)
+      }
+    }
+  }
+
+  // A full-span strip uses only secondary cuts followed by primary trims.
+  for part in deferred {
+    let candidates = candidate_orientations(part, strategy)
+    if try_trimmed_placement(strips, part.id, candidates, kerf) {
+      placed_count = placed_count + 1
+    } else {
       unplaced.push(part.id)
     }
   }
@@ -553,8 +564,8 @@ pub fn plan_cuts(
     }
   }
 
-  // Phase 3: Trim excess primary span for narrower/shorter cells (3-stage only),
-  //          and classify finished part leaves.
+  // Phase 3: Trim narrower cells and classify finished leaves. Without any
+  // phase-1 cut these trims belong to actual cutting stage 2.
   for strip in strips {
     for cell in strip.cells {
       if cell.primary_span == strip.primary_span {

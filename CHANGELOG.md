@@ -4,6 +4,8 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 ## Unreleased
 
+- Use the second cutting stage for final trims when a single strip spans the full usable width or height. Exact fits keep priority, including rotated pieces. The stage limit and external validator remain unchanged.
+
 - Reject repeated CLI options and reject --plan on check, plan and compare before reading or writing files. Previously, the last repeated value took precedence and these three commands ignored an external plan.
 
 ## 0.1.6
