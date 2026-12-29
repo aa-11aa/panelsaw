@@ -13,6 +13,18 @@
 
 ---
 
+## 先试一次逐刀校验
+
+从源码根目录运行下面的反例，或直接打开[在线工作台](https://aa-11aa.github.io/panelsaw/)查看逐刀回放。使用 MoonBit RC3 和 Node.js 22 以上版本。
+
+```bash
+rc=0
+moon run --target js cmd/panelsaw -- validate --input examples/case_d_unexecutable_order.json --plan examples/case_d_unexecutable_plan.json || rc=$?
+test "$rc" -eq 2
+```
+
+这份方案的第 3 刀方向违反阶段约束，预期输出 `StageDirectionMismatch`、`step: 3`，校验命令退出 2。这个结果只针对该方案。要看通过的例子，见第 7 节的三阶段订单。
+
 ## 1. 项目目标与应用场景
 
 在定制家居、板式家具、建筑装饰板与金属/亚克力矩形下料场景中，一个常见且代价高昂的工程问题是：**板件在二维平面上能够无重叠地摆入原板，但未必能按照工业推台锯/电子开料锯的分级贯穿直切（staged guillotine）工艺完成实际加工**。
@@ -20,7 +32,7 @@
 PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，支持 JS 与标准线性内存 Wasm 双后端）构建，聚焦三个核心工程价值：
 
 1. **工业 2-stage / 3-stage 分级贯穿直切规划与独立逐刀重放校验**：输出完整切割树（`CutTree`）与有序刀次序列，由独立校验器从外部原始订单出发逐刀重放，严格保证面积守恒误差为 **`0 mm²`**（零浮点容差）。
-2. **跨订单余料回收与全链路追踪**：基于可配置的宽/高/面积阈值（`>=` 严格边界）自动区分可回收余料与废料，追踪 `原板 → 批次 → 叶节点 → 二次切割 → 最终废料` 完整来源链并防止重复领用或虚增面积。
+2. **跨订单余料回收与来源追踪**：按宽、高和面积阈值区分余料与废料，达到阈值即合格。记录完整时可追踪原板、批次、叶节点和再次切割，检查重复领用。导入的历史记录缺少切割树时，只能检查来源和容量的必要条件，无法证明原始切割在几何上可行。
 3. **三策略量化对比与浏览器 Wasm 工作台**：在同一初始库存快照下对比 `NewStockFirst`、`RemnantFirst`、`BestFit`，并通过标准线性内存 Wasm（零外部导入）在浏览器中提供真实逐刀回放、余料追踪、三策略对比与冲突定位。
 
 ---
@@ -179,18 +191,20 @@ valid=true err=0 cuts=1 parts_area=498500 kerf=1500
 
 ## 7. CLI 与 JSON 协议使用
 
-详见 [docs/protocol-v1.md](docs/protocol-v1.md) 与 [docs/cli-and-examples.md](docs/cli-and-examples.md)。常用命令：
+详见 [docs/protocol-v1.md](docs/protocol-v1.md) 与 [docs/cli-and-examples.md](docs/cli-and-examples.md)。以下 Bash 示例每次新建输出目录，保留上一次结果。三阶段订单应交付 3 件，完成 6 刀，面积误差为 0。
 
 ```bash
+out="$(mktemp -d)" || exit 1
+printf '输出目录 %s\n' "$out"
 moon run --target js cmd/panelsaw -- --help
 moon run --target js cmd/panelsaw -- check --input examples/case_a_3stage_order.json
-moon run --target js cmd/panelsaw -- plan --input examples/case_a_3stage_order.json --cut-strategy vertical-first --output out/plan_a.json
-moon run --target js cmd/panelsaw -- validate --input examples/case_a_3stage_order.json --plan out/plan_a.json
-moon run --target js cmd/panelsaw -- svg --input examples/case_a_3stage_order.json --plan out/plan_a.json --output out/case_a.svg
-moon run --target js cmd/panelsaw -- replay --input examples/case_a_3stage_order.json --plan out/plan_a.json --output out/case_a_replay.json
-moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.json --output out/case_b_ledger.json
-moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.json --plan out/case_b_ledger.json
-moon run --target js cmd/panelsaw -- compare --input examples/case_e_cross_batch_compare.json --output out/case_e_compare.json
+moon run --target js cmd/panelsaw -- plan --input examples/case_a_3stage_order.json --cut-strategy vertical-first --output "$out/plan_a.json"
+moon run --target js cmd/panelsaw -- validate --input examples/case_a_3stage_order.json --plan "$out/plan_a.json"
+moon run --target js cmd/panelsaw -- svg --input examples/case_a_3stage_order.json --plan "$out/plan_a.json" --output "$out/case_a.svg"
+moon run --target js cmd/panelsaw -- replay --input examples/case_a_3stage_order.json --plan "$out/plan_a.json" --output "$out/case_a_replay.json"
+moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.json --output "$out/case_b_ledger.json"
+moon run --target js cmd/panelsaw -- batch --input examples/case_b_cross_order.json --plan "$out/case_b_ledger.json"
+moon run --target js cmd/panelsaw -- compare --input examples/case_e_cross_batch_compare.json --output "$out/case_e_compare.json"
 ```
 
 `plan` 可追加 `--compact` 输出无空白 JSON，以降低不可回读的大计划文件字节数；默认输出仍是 pretty JSON。CLI 输入文件（含 `--plan`）和协议 JSON 的 4 MiB 限制不变；输出超过 4 MiB 时会在 stderr 警告，紧凑后仍超过也会警告且不截断内容。详见 [docs/cli-and-examples.md](docs/cli-and-examples.md) 与 [docs/limitations-and-scope.md](docs/limitations-and-scope.md)。
