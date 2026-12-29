@@ -148,6 +148,33 @@ fn expect_object_fields(
 }
 
 ///|
+/// Variant fields may be omitted or padded with null. A real value must
+/// never disappear when a document is decoded and replayed.
+fn inactive_field_error(
+  fields : Array[(String, JsonVal)],
+  keys : Array[String],
+  variant : String,
+  path : String,
+) -> ProtocolError? {
+  for key in keys {
+    match obj_get(fields, key) {
+      None | Some(JNull) => continue
+      Some(_) =>
+        return Some(
+          make_proto_err(
+            ValidationError,
+            "\{path}.\{key}",
+            "absent or null for \{variant}",
+            "non-null",
+            "Field '\{key}' does not apply to '\{variant}'.",
+          ),
+        )
+    }
+  }
+  None
+}
+
+///|
 fn req_field(
   fields : Array[(String, JsonVal)],
   key : String,
@@ -989,6 +1016,14 @@ fn decode_cut_node(
         ),
       )
   }
+  let inactive = match kind {
+    Internal(_) => ["part_id", "rotated"]
+    FinishedPart(_, _) => ["cut_step"]
+    Remnant => ["cut_step", "part_id", "rotated"]
+  }
+  if inactive_field_error(fs, inactive, kind_str, path) is Some(e) {
+    return Err(e)
+  }
   let lc = match decode_opt_i32(fs, "left_child_id", path) {
     Ok(c) => c
     Err(e) => return Err(e)
@@ -1613,7 +1648,25 @@ fn decode_remnant_trim(
     Err(e) => return Err(e)
   }
   match mode {
-    "no_retrim" => Ok(NoRetrim)
+    "no_retrim" => {
+      for key in ["trim_left", "trim_right", "trim_top", "trim_bottom"] {
+        match decode_opt_i32(fs, key, path) {
+          Err(e) => return Err(e)
+          Ok(None) | Ok(Some(0)) => continue
+          Ok(Some(n)) =>
+            return Err(
+              make_proto_err(
+                ValidationError,
+                "\{path}.\{key}",
+                "absent, null or zero for no_retrim",
+                n.to_string(),
+                "Nonzero remnant margins require explicit_retrim.",
+              ),
+            )
+        }
+      }
+      Ok(NoRetrim)
+    }
     "explicit_retrim" => {
       let l = match
         req_field(fs, "trim_left", path).bind(fn(a) {
@@ -2031,6 +2084,17 @@ fn decode_inventory_event(
     }) {
     Ok(x) => x
     Err(e) => return Err(e)
+  }
+  let inactive = match ty {
+    "added_new_board" =>
+      ["batch_id", "parent_stock_id", "source_node_id", "remnant_id"]
+    "consumed_stock" => ["parent_stock_id", "source_node_id", "remnant_id"]
+    "recovered_remnant" => ["stock_id"]
+    "scrapped_remnant" => ["stock_id", "remnant_id"]
+    _ => []
+  }
+  if inactive_field_error(fs, inactive, ty, path) is Some(e) {
+    return Err(e)
   }
   match ty {
     "added_new_board" => {
@@ -3289,6 +3353,38 @@ fn strategy_label(
 }
 
 ///|
+/// A valid cumulative area may fit while its product with 10,000 does not.
+/// Keep the checked arithmetic API unchanged and compute such report ratios
+/// by comparing delivered against ceil(candidate * total / 10,000).
+fn report_utilization_bps(delivered : Int64, total : Int64) -> Int64? {
+  if total <= 0L ||
+    delivered < 0L ||
+    delivered > total ||
+    total > @panelsaw.MAX_SAFE_AREA {
+    return None
+  }
+  if @panelsaw.checked_util_bps(delivered, total) is Some(bps) {
+    return Some(bps)
+  }
+  let scale = 10_000L
+  let quotient = total / scale
+  let remainder = total % scale
+  let mut low = 0L
+  let mut high = scale
+  while low < high {
+    let mid = (low + high + 1L) / 2L
+    // The whole threshold is at most total. The remainder product is below 10^8.
+    let threshold = mid * quotient + (mid * remainder + scale - 1L) / scale
+    if delivered >= threshold {
+      low = mid
+    } else {
+      high = mid - 1L
+    }
+  }
+  Some(low)
+}
+
+///|
 /// Independently run NewStockFirst, RemnantFirst, and BestFit on identical
 /// clones of `doc.initial_inventory` across the full multi-batch sequence.
 /// Intermediate recycled remnants are NEVER double-counted in
@@ -3393,7 +3489,7 @@ pub fn compare_cross_batch_strategies(
         scrap_area: st.scrap_area,
         recovered_remnant_area: st.recovered_remnant_area,
         total_cuts: st.total_cuts,
-        single_batch_utilization_bps: @panelsaw.checked_util_bps(
+        single_batch_utilization_bps: report_utilization_bps(
           st.delivered_parts_area,
           batch_proc,
         ),
@@ -3471,7 +3567,7 @@ pub fn compare_cross_batch_strategies(
       consumed_remnant_area: tot_rem_area,
       processed_material_area: proc_area,
       external_input_material_area: ext_input_area,
-      cross_batch_utilization_bps: @panelsaw.checked_util_bps(
+      cross_batch_utilization_bps: report_utilization_bps(
         tot_parts_area, ext_input_area,
       ),
       kerf_loss: tot_kerf,
@@ -3705,10 +3801,7 @@ pub fn build_comparison_metrics(
     let entry = cmp.entries[idx]
     let st = entry.plan.stats
     let processed = st.consumed_new_board_area + st.consumed_remnant_area
-    let single_util = @panelsaw.checked_util_bps(
-      st.delivered_parts_area,
-      processed,
-    )
+    let single_util = report_utilization_bps(st.delivered_parts_area, processed)
 
     // Sum ONLY opening available remnants actually consumed in this batch
     let mut consumed_opening_rem = 0L
@@ -3719,7 +3812,7 @@ pub fn build_comparison_metrics(
       }
     }
     let reuse_rate = if opening_rem_total > 0L {
-      @panelsaw.checked_util_bps(consumed_opening_rem, opening_rem_total)
+      report_utilization_bps(consumed_opening_rem, opening_rem_total)
     } else {
       None
     }
@@ -3738,7 +3831,7 @@ pub fn build_comparison_metrics(
       external_input_material_area: st.consumed_new_board_area +
       consumed_opening_rem,
       single_batch_utilization_bps: single_util,
-      cross_batch_utilization_bps: @panelsaw.checked_util_bps(
+      cross_batch_utilization_bps: report_utilization_bps(
         st.delivered_parts_area,
         st.consumed_new_board_area + consumed_opening_rem,
       ),

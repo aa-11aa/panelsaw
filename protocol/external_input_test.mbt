@@ -24,6 +24,51 @@ fn input_step(
 }
 
 ///|
+test "large cumulative utilization is still defined when basis-point scaling crosses the area limit" {
+  let batches : Array[@protocol.CrossBatchInputItem] = []
+  for i in 0..<53 {
+    let boards : Array[@panelsaw.StockItem] = []
+    let parts : Array[@panelsaw.OrderPart] = []
+    for j in 0..<17 {
+      boards.push(
+        @panelsaw.StockItem::new_board(
+          "B\{i}-\{j}",
+          1_000_000,
+          1_000_000,
+          "OAK",
+          18,
+        ),
+      )
+      let width = if i == 52 && j == 16 { 999_999 } else { 1_000_000 }
+      parts.push({
+        part: { id: "P\{j}", width, height: 1_000_000, allow_rotate: false, },
+        material: "OAK",
+        thickness: 18,
+        grain: NoGrain,
+      })
+    }
+    let b = input_step("T\{i}", 1, boards)
+    batches.push({
+      ..b,
+      order: { ..b.order, parts, rules: @panelsaw.CutRules::simple(0, 2), },
+    })
+  }
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: @panelsaw.Inventory::new(),
+    batches,
+  }
+  let cmp = @protocol.compare_cross_batch_strategies(doc, VerticalFirst)
+  assert_eq(cmp.rows.length(), 3)
+  for row in cmp.rows {
+    assert_true(row.is_valid)
+    assert_eq(row.delivered_part_count, 901)
+    assert_eq(row.external_input_material_area, 901_000_000_000_000L)
+    assert_eq(row.delivered_parts_area, 900_999_999_000_000L)
+    assert_eq(row.cross_batch_utilization_bps, Some(9999L))
+  }
+}
+
+///|
 test "duplicate batch identifier is rejected before comparison or JSON execution" {
   let doc : @protocol.CrossBatchOrderDoc = {
     initial_inventory: @panelsaw.Inventory::new(),

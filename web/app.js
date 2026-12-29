@@ -213,6 +213,11 @@ const state = {
 
 let importRequestSeq = 0;
 
+// A delayed File read (including a failed one) must not replace a newer edit.
+function supersedeFileRead() {
+  importRequestSeq++;
+}
+
 function clearPendingImportResults() {
   state.pendingSingleResult = null;
   state.pendingSingleStrategy = null;
@@ -754,6 +759,8 @@ function renderSingleModeLeft() {
     </div>
   `;
 
+  dom.leftBody.querySelector("#preset-a-3stage").disabled = !state.examples.caseA3;
+  dom.leftBody.querySelector("#preset-a-2stage").disabled = !state.examples.caseA2;
   dom.leftBody.querySelector("#preset-a-3stage").addEventListener("click", () => {
     showGlobalError("");
     state.singleOrder = structuredClone(state.examples.caseA3);
@@ -1274,6 +1281,8 @@ function renderCompareModeLeft() {
     </div>
   `;
 
+  dom.leftBody.querySelector("#btn-ds-e").disabled = !state.compareOrderE;
+  dom.leftBody.querySelector("#btn-ds-c").disabled = !state.compareOrderC;
   dom.leftBody.querySelector("#btn-ds-e").addEventListener("click", () => {
     showGlobalError("");
     state.compareDataset = "case_e";
@@ -1577,8 +1586,16 @@ function syncDockTabButtons() {
 }
 
 function wireStaticEvents() {
+  dom.leftBody.addEventListener("input", supersedeFileRead, true);
+  dom.leftBody.addEventListener("change", supersedeFileRead, true);
+  dom.leftBody.addEventListener("click", (e) => {
+    if (e.target.closest("button")) supersedeFileRead();
+  }, true);
   document.querySelectorAll(".mode-tab").forEach((b) => {
-    b.addEventListener("click", () => switchMode(b.dataset.mode));
+    b.addEventListener("click", () => {
+      supersedeFileRead();
+      switchMode(b.dataset.mode);
+    });
   });
   document.querySelectorAll(".dock-tab").forEach((b) => {
     b.addEventListener("click", () => {
@@ -1665,6 +1682,7 @@ function wireStaticEvents() {
 
   // Reset demo
   document.getElementById("btn-reset-demo").addEventListener("click", () => {
+    supersedeFileRead();
     state.singleOrder = structuredClone(state.examples.caseA3);
     state.singleCutStrategy = "vertical-first";
     state.remnantOrder = structuredClone(state.examples.caseB);
@@ -1805,15 +1823,17 @@ function importOrderJsonText(rawText) {
 
 const MAX_IMPORT_BYTES = 4_194_304;
 
+function oversizedFile(size) {
+  return {
+    ok: false,
+    code: "FILE_TOO_LARGE",
+    message: `文件体积 (${size} 字节) 超过协议上限 ${MAX_IMPORT_BYTES} 字节 (4 MiB)`,
+  };
+}
+
 function decodeStrictUtf8Bytes(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
-  if (bytes.byteLength > MAX_IMPORT_BYTES) {
-    return {
-      ok: false,
-      code: "FILE_TOO_LARGE",
-      message: `文件体积 (${bytes.byteLength} 字节) 超过协议上限 ${MAX_IMPORT_BYTES} 字节 (4 MiB)`,
-    };
-  }
+  if (bytes.byteLength > MAX_IMPORT_BYTES) return oversizedFile(bytes.byteLength);
   if (
     bytes.byteLength >= 3 &&
     bytes[0] === 0xef &&
@@ -1846,17 +1866,15 @@ function decodeStrictUtf8Bytes(arrayBuffer) {
     const requestSeq = ++importRequestSeq;
     clearPendingImportResults();
     try {
-      const buf = await file.arrayBuffer();
+      const buf = file.size > MAX_IMPORT_BYTES ? null : await file.arrayBuffer();
       if (requestSeq !== importRequestSeq) return;
-      const decoded = decodeStrictUtf8Bytes(buf);
+      const decoded = buf === null ? oversizedFile(file.size) : decodeStrictUtf8Bytes(buf);
       if (!decoded.ok) {
-        if (requestSeq !== importRequestSeq) return;
         showGlobalError(
           `本次 JSON 导入失败 (${decoded.code})：${decoded.message}。当前工作台仍保留上一份有效方案（未被覆盖，下载与校验状态均对应上一份有效方案）。`,
         );
         return;
       }
-      if (requestSeq !== importRequestSeq) return;
       importOrderJsonText(decoded.text);
     } catch (_) {
       if (requestSeq !== importRequestSeq) return;
@@ -1866,6 +1884,9 @@ function decodeStrictUtf8Bytes(arrayBuffer) {
 }
 
 async function bootstrap() {
+  const sampleControls = document.querySelectorAll(".mode-tab, #btn-reset-demo");
+  for (const control of sampleControls) control.disabled = true;
+  dom.fileImport.disabled = true;
   wireStaticEvents();
   const params = new URLSearchParams(window.location.search);
   const wasmUrl = params.get("wasm") || "./assets/web_bridge.wasm";
@@ -1899,8 +1920,12 @@ async function bootstrap() {
     state.compareOrderC = structuredClone(caseC);
     state.compareOrderE = structuredClone(caseE);
     switchMode("replay");
+    for (const control of sampleControls) control.disabled = false;
   } catch (err) {
-    showGlobalError(`示例数据加载失败：${err.message}`);
+    showGlobalError(`示例数据加载失败：${err.message}。可导入本地 JSON 订单，或刷新页面重试。`);
+  } finally {
+    // Local files can still be used if only the sample downloads failed.
+    dom.fileImport.disabled = false;
   }
 }
 

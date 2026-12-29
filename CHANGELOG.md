@@ -2,7 +2,17 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
-## Unreleased
+## 0.1.7
+
+- Browser regression tests now stop when a requested executable is unavailable. With no override, both suites share the same browser discovery logic.
+
+- Reject conflicting fields on cut nodes and inventory events, and nonzero remnant margins under `no_retrim`. Earlier versions silently ignored these values. See [protocol v1](docs/protocol-v1.md#4-enumerations--optional-defaults) for compatible inputs.
+
+- Preserve four-decimal utilization and reuse ratios in comparison reports when scaling a valid area by 10,000 would overflow. Ranking, planning and the public checked arithmetic helpers are unchanged.
+
+- Report a missing CLI option value before file access. A failed write or rename now attempts to remove its temporary file. Use an explicit path such as `./--force` for a filename that looks like a flag.
+
+- Check the 4 MiB limit before reading a local order. A late import can no longer undo a reset, mode change or form edit. If sample files fail to load, local import stays available and unavailable presets are disabled.
 
 - Use the second cutting stage for final trims when a single strip spans the full usable width or height. Exact fits keep priority, including rotated pieces. The stage limit and external validator remain unchanged.
 

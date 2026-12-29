@@ -53,6 +53,14 @@ Plan encoding is a protocol v1 projection. The in-memory single- and multi-board
 
 ## 4. Enumerations & Optional Defaults
 
+The selected variant determines which fields can carry values. A non-null value on an inactive field is a `ValidationError` at the field's JSON path. Producers may omit inactive fields or write `null`.
+
+- Only an `internal` cut node can carry `cut_step`. Only a `finished_part` can carry `part_id` and `rotated`.
+- Inventory events always carry `type` and `area`. An `added_new_board` carries `stock_id`. A `consumed_stock` carries `stock_id` and `batch_id`. Both `recovered_remnant` and `scrapped_remnant` carry `parent_stock_id`, `batch_id` and `source_node_id`. Only a recovered remnant also carries `remnant_id`.
+- With `remnant_trim.mode = "no_retrim"`, each margin may be omitted, null or the integer zero. For a nonzero margin, use `explicit_retrim` and specify all four margins. This rule concerns remnant trimming. New-board trimming remains in `rules`.
+
+When upgrading an older file that relied on ignored values, verify the source records before removing conflicts. Do not change a node's kind to silence a diagnostic.
+
 | Field | Legal Values | Default (if optional) |
 | --- | --- | --- |
 | `direction` | `"vertical"`, `"horizontal"` | required |
@@ -90,6 +98,8 @@ Aborted comparisons retain the existing string `abort_reason`. A `HistoryCapacit
 For disconnected stock, a maximum-area antichain of individual fixed-axis dimensions supplies a necessary area bound on the origin and each forced residual slot. A missing parent's footprint cannot occupy the residual space outside a known direct child if the sum of widths and the sum of heights both exceed the containing board's spans. Separate eligible consumed descendants remain possible nesting sites. These tests do not reconstruct the missing cut geometry.
 
 Historical capacity uses a necessary containment test. The total sibling area and both axis spans must fit one consumed child simultaneously. Separate maxima from different children only provide one-axis exclusion bounds. The joint threshold sweep uses the component-wise minimum and distinct group sizes as witnesses (up to 32 anchors and one million group, carrier and slot visits per scope). Skipping optional witnesses weakens the bound. A pass leaves the historical geometry unproven.
+
+All three report ratios below use exact integer arithmetic and round down to four decimal places. The reporting layer handles valid cumulative areas even when multiplying the numerator by 10,000 would exceed the safe area limit. For example, 901 boards of 1,000,000 × 1,000,000 mm delivered in full yield `"1.0000"`. The low-level `checked_util_bps` helper still returns `None` on scaling overflow.
 
 - **Single-batch material utilization** (`single_batch_utilization`):
   `delivered_parts_area / (consumed_new_board_area + consumed_remnant_area)`. Encoded as 4-decimal ratio string (e.g. `"0.7523"`) or `null` when denominator is `0`.

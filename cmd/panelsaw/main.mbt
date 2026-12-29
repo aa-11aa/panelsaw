@@ -1,5 +1,5 @@
 ///|
-const CLI_VERSION : String = "panelsaw 0.1.6 (protocol v1)"
+const CLI_VERSION : String = "panelsaw 0.1.7 (protocol v1)"
 
 ///|
 fn cli_help_text() -> String {
@@ -22,6 +22,7 @@ fn cli_help_text() -> String {
     #|
     #|Options:
     #|  Specify each option at most once. Use validate to check an external plan.
+    #|  Use an explicit path such as ./--force for filenames that look like options.
     #|  --input <path>                Input order or batch JSON file
     #|  --plan <path>                 External plan or ledger JSON file (for validate/svg/replay/batch)
     #|  --output <path>               Output file path (omitted -> writes to stdout)
@@ -170,6 +171,11 @@ fn parse_opts(args : Array[String]) -> Result[CliOpts, String] {
       return Err("Duplicate option '\{flag}'")
     }
     seen[flag] = true
+    let missing_value = i + 1 >= args.length() ||
+      args[i + 1] == "" ||
+      args[i + 1].has_prefix("--") ||
+      args[i + 1] == "-h" ||
+      args[i + 1] == "-v"
     if flag == "--force" {
       opts.force = true
       i = i + 1
@@ -177,7 +183,7 @@ fn parse_opts(args : Array[String]) -> Result[CliOpts, String] {
       opts.compact = true
       i = i + 1
     } else if flag == "--input" {
-      if i + 1 >= args.length() {
+      if missing_value {
         return Err("Missing value for --input")
       }
       opts.input = Some(args[i + 1])
@@ -190,19 +196,19 @@ fn parse_opts(args : Array[String]) -> Result[CliOpts, String] {
             "'\{command}' does not accept --plan. Use validate for a plan or batch for a ledger.",
           )
       }
-      if i + 1 >= args.length() {
+      if missing_value {
         return Err("Missing value for --plan")
       }
       opts.plan = Some(args[i + 1])
       i = i + 2
     } else if flag == "--output" {
-      if i + 1 >= args.length() {
+      if missing_value {
         return Err("Missing value for --output")
       }
       opts.output = Some(args[i + 1])
       i = i + 2
     } else if flag == "--stock-strategy" {
-      if i + 1 >= args.length() {
+      if missing_value {
         return Err("Missing value for --stock-strategy")
       }
       match args[i + 1] {
@@ -216,7 +222,7 @@ fn parse_opts(args : Array[String]) -> Result[CliOpts, String] {
       }
       i = i + 2
     } else if flag == "--cut-strategy" {
-      if i + 1 >= args.length() {
+      if missing_value {
         return Err("Missing value for --cut-strategy")
       }
       match args[i + 1] {

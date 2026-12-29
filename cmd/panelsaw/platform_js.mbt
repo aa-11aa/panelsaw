@@ -98,17 +98,29 @@ extern "js" fn js_read_file_text(path : String) -> String =
 /// Atomic write via temporary sibling file + rename so write failure never leaves partial output.
 extern "js" fn js_write_file_text(path : String, content : String) -> String =
   #| (p, content) => {
+  #|   const fs = require("node:fs");
+  #|   const pathMod = require("node:path");
+  #|   let pending;
   #|   try {
-  #|     const fs = require("node:fs");
-  #|     const pathMod = require("node:path");
   #|     const dir = pathMod.dirname(p);
   #|     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  #|     const tmp = p + ".panelsaw.tmp." + process.pid;
-  #|     fs.writeFileSync(tmp, content, "utf8");
+  #|     const tmp = pathMod.join(dir, ".panelsaw-" + require("node:crypto").randomUUID() + ".tmp");
+  #|     const fd = fs.openSync(tmp, "wx");
+  #|     pending = tmp;
+  #|     try {
+  #|       fs.writeFileSync(fd, content, "utf8");
+  #|     } finally {
+  #|       fs.closeSync(fd);
+  #|     }
   #|     fs.renameSync(tmp, p);
+  #|     pending = undefined;
   #|     return "OK";
   #|   } catch (e) {
   #|     const code = e && e.code ? String(e.code) : "IO_ERROR";
   #|     return "ERR:" + code;
+  #|   } finally {
+  #|     if (pending) {
+  #|       try { fs.unlinkSync(pending); } catch (_) {}
+  #|     }
   #|   }
   #| }

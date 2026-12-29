@@ -4,11 +4,13 @@
 // It does not modify the engine or any core planning/validation logic.
 import assert from "node:assert/strict";
 import { checkCompareSources } from "./browser_compare_source_checks.mjs";
+import { checkImportOrder, checkMissingExamples } from "./browser_import_order_checks.mjs";
 import { checkPartIds } from "./browser_part_id_checks.mjs";
 import { checkAbortViews } from "./browser_abort_checks.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import { resolveStaticFile } from "./static_file.mjs";
+import { findBrowser } from "./browser_path.mjs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -26,16 +28,6 @@ const examples = {
   multi2: fs.readFileSync(path.join(repoRoot, "examples", "case_e_cross_batch_compare.json"), "utf8"),
   cross: fs.readFileSync(path.join(repoRoot, "examples", "case_e_cross_batch_compare.json"), "utf8"),
 };
-function findBrowser() {
-  const envBin = process.env.PANELSAW_BROWSER;
-  if (envBin && fs.existsSync(envBin)) return envBin;
-  const candidates = process.platform === "win32"
-    ? ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"]
-    : process.platform === "darwin" ? ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
-      : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge"];
-  for (const c of candidates) if (fs.existsSync(c)) return c;
-  throw new Error("No Chromium/Edge/Chrome executable found. Set PANELSAW_BROWSER=/path/to/browser.");
-}
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".wasm": "application/wasm", ".svg": "image/svg+xml; charset=utf-8" };
 const mount = "/panelsaw/";
 function startServer() {
@@ -190,6 +182,9 @@ try {
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+
+  await check("missing examples leave local planning available and disable unavailable presets", () =>
+    checkMissingExamples({ cdp, baseUrl, examples, sleep, uploadText }));
 
   await check("multi-board VerticalFirst import uses one op6 and full output matches recomputation", async () => {
     await fresh();
@@ -531,6 +526,9 @@ try {
 
   await check("imported comparisons and built-in examples keep independent orders", () =>
     checkCompareSources({ cdp, click, fresh, uploadText, examples, userDataDir, sleep }));
+
+  await check("later order actions win and oversized files are rejected before reading", () =>
+    checkImportOrder({ cdp, fresh, examples }));
 
   if (cdp.exceptions.length || cdp.consoleErrors.length) {
     throw new Error(`Uncaught exceptions=${cdp.exceptions.length} consoleErrors=${cdp.consoleErrors.join("; ")}`);

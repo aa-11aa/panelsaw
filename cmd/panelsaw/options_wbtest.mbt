@@ -23,6 +23,22 @@ test "reject duplicate options in either order even if values agree" {
 }
 
 ///|
+test "path options require values and do not consume flags as filenames" {
+  for flag in ["--input", "--plan", "--output"] {
+    for next in ["", "--force", "--compact", "--plan", "-v", "-h"] {
+      guard parse_opts(["validate", flag, next]) is Err(message) else {
+        fail("accepted \{next} after \{flag}")
+      }
+      assert_true(message.contains("Missing value for " + flag))
+    }
+  }
+  assert_true(
+    parse_opts(["plan", "--output", "./--force"])
+    is Ok({ output: Some("./--force"), force: false, .. }),
+  )
+}
+
+///|
 test "only consumers of external plans and ledgers accept --plan" {
   for command in ["check", "plan", "compare"] {
     guard parse_opts([command, "--input", "order", "--plan", "plan"])

@@ -4,7 +4,7 @@
 
 The comparison view distinguishes a proven capacity contradiction from `HistoryCapacityUnresolved`. For unresolved stock, supply the missing parent and consumption records before retrying. Delivery is blocked while this decision is pending.
 
-For browser tests use the Node.js version pinned in `.github/workflows/ci.yml`. Set `PANELSAW_BROWSER` to the Chrome executable if automatic detection selects another browser.
+For browser tests use the Node.js version pinned in `.github/workflows/ci.yml`. Set `PANELSAW_BROWSER` to the executable to test a specific browser. Both suites stop if that file is unavailable. Leave the variable unset for automatic detection.
 
 PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN application powered directly by the compiled **MoonBit standard linear-memory WebAssembly 1.0** module (`web_bridge.wasm`, zero external Wasm imports).
 
@@ -19,6 +19,8 @@ PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN
 - The cached result is tied to the order object, dataset, and cut direction; it is cleared on consumption, mode change, parameter change, direction change, import failure, and a newer file request. A successful result is never reused after its matching conditions change.
 - Raw-byte, UTF-8, BOM, and JSON/kind checks still run before state is committed. A file rejected for encoding, syntax or protocol errors preserves the previous valid result. When the engine accepts an order document and returns an invalid-input or aborted execution report, the workbench displays that current report and refreshes the replay controls, strategy metrics and downloads. Rapid consecutive file selections use a request sequence so an earlier read cannot overwrite a later selection.
 - Local file import has the same 4 MiB (4,194,304-byte) raw-byte limit as the CLI. The page accepts only `single_board_order` / `multi_board_order` / `cross_batch_order`; **plan document import is not supported** (plans can be downloaded, not imported back into this page).
+- The browser checks file size before reading. If you edit the order, switch modes, choose a preset, reset the demo or import another file while a read is pending, the earlier file can no longer replace the current result or display an error.
+- If the Wasm engine starts but example files fail to load, import a local order to continue. Presets stay disabled until a successful page reload.
 - Single-board replay downloads a `single_board_plan`. With the corresponding order, use CLI `validate --input order.json --plan panelsaw_replay_result.json`. Remnant mode downloads an execution envelope containing a ledger. Comparison mode exports the strategy comparison and its details. Conflict mode exports a diagnostic envelope. SVG downloads contain the current rendered illustration.
 - CLI `check` and `batch` accept a valid empty cross-batch sequence. Browser import requires at least one batch and at least one part per batch for interactive display. A rejected file preserves the last accepted result.
 - Browser multi-board import has been exercised up to 2,000 parts; 5,000-part browser imports are not claimed as a stable capability. Use the CLI or split orders for larger runs.

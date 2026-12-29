@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import { resolveStaticFile } from "./static_file.mjs";
+import { findBrowser } from "./browser_path.mjs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -31,26 +32,6 @@ if (sIdx >= 0 && process.argv[sIdx + 1]) {
   fs.mkdirSync(shotsDir, { recursive: true });
 }
 
-function findBrowser() {
-  const envBin = process.env.PANELSAW_BROWSER;
-  if (envBin && fs.existsSync(envBin)) return envBin;
-  const candidates = process.platform === "win32"
-    ? [
-        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-      ]
-    : process.platform === "darwin"
-      ? [
-          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        ]
-      : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge"];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  throw new Error("No Chromium/Edge/Chrome executable found. Set PANELSAW_BROWSER=/path/to/browser.");
-}
 
 const MIME = {
   ".html": "text/html; charset=utf-8",

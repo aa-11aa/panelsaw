@@ -20,9 +20,9 @@ function sha256File(p) {
   return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 }
 
-function runCli(args) {
+function runCli(args, cwd = repoRoot) {
   return spawnSync(process.execPath, [cliJs, ...args], {
-    cwd: repoRoot,
+    cwd,
     encoding: "utf8",
   });
 }
@@ -37,6 +37,28 @@ function check(name, fn) {
 }
 
 try {
+  check("an option following --output is never used as an implicit filename", () => {
+    const args = ["plan", "--input", path.join(repoRoot, "examples/case_a_3stage_order.json"), "--output"];
+    const r = runCli([...args, "--force"], tmpDir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Missing value for --output/);
+    assert.equal(fs.existsSync(path.join(tmpDir, "--force")), false);
+    const explicit = runCli([...args, "./--force"], tmpDir);
+    assert.equal(explicit.status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, "--force"), "utf8")).kind, "single_board_plan");
+  });
+
+  check("failed output replacement leaves no intermediate plan on disk", () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "output-"));
+    const target = path.join(dir, "existing");
+    fs.mkdirSync(target);
+    const r = runCli(["plan", "--input", "examples/case_a_3stage_order.json", "--output", target, "--force"]);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.equal(fs.statSync(target).isDirectory(), true);
+    assert.deepEqual(fs.readdirSync(dir), ["existing"]);
+  });
+
   check("an empty invocation shows help, an unknown command is a usage error", () => {
     const empty = runCli([]);
     const help = runCli(["--help"]);

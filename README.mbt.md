@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.6`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.7`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.6`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.7`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -29,17 +29,17 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.6`)
+### Option A: Versioned Module Dependency (`0.1.7`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.6
+moon add aa-11aa/panelsaw@0.1.7
 ```
 
-To pin version 0.1.6 in `moon.mod`:
+To pin version 0.1.7 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.6" }
+import { "aa-11aa/panelsaw@0.1.7" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -55,10 +55,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.6" }
+import { "aa-11aa/panelsaw@0.1.7" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.6` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.7` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```
