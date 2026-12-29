@@ -2,6 +2,10 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## Unreleased
+
+- Reject repeated CLI options and reject --plan on check, plan and compare before reading or writing files. Previously, the last repeated value took precedence and these three commands ignored an external plan.
+
 ## 0.1.6
 
 - Describe validity, business score and the final strategy ID tie-break in both comparison reports. The `ranking_rule` text changes. Scoring, recommendations and JSON Protocol v1 remain unchanged.

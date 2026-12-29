@@ -11,6 +11,8 @@ moon run --target js cmd/panelsaw -- --version
 
 ### Exit Codes
 
+On the main branch, repeated options are argument errors (exit 1), even when their values agree. Only `validate`, `svg`, `replay` and `batch` accept `--plan`. Use `check` for the order alone. Use `validate --input order.json --plan plan.json` to check a proposed cut plan against its order.
+
 Running the CLI without arguments prints the same help as `--help` and exits with code 0. An unknown command exits with code 1.
 
 - `0`: Command succeeded under its own criteria (see below).

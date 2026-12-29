@@ -21,6 +21,7 @@ fn cli_help_text() -> String {
     #|  batch              Execute a cross_batch_order, or validate a ledger (--plan alone = internal; --input + --plan = external authoritative)
     #|
     #|Options:
+    #|  Specify each option at most once. Use validate to check an external plan.
     #|  --input <path>                Input order or batch JSON file
     #|  --plan <path>                 External plan or ledger JSON file (for validate/svg/replay/batch)
     #|  --output <path>               Output file path (omitted -> writes to stdout)
@@ -150,7 +151,8 @@ priv struct CliOpts {
 }
 
 ///|
-fn parse_opts(args : Array[String], start : Int32) -> Result[CliOpts, String] {
+fn parse_opts(args : Array[String]) -> Result[CliOpts, String] {
+  guard args is [command, ..] else { return Err("Missing command") }
   let opts : CliOpts = {
     input: None,
     plan: None,
@@ -160,9 +162,14 @@ fn parse_opts(args : Array[String], start : Int32) -> Result[CliOpts, String] {
     force: false,
     compact: false,
   }
-  let mut i = start
+  let seen : Map[String, Bool] = Map([])
+  let mut i = 1
   while i < args.length() {
     let flag = args[i]
+    if seen.contains(flag) {
+      return Err("Duplicate option '\{flag}'")
+    }
+    seen[flag] = true
     if flag == "--force" {
       opts.force = true
       i = i + 1
@@ -176,6 +183,13 @@ fn parse_opts(args : Array[String], start : Int32) -> Result[CliOpts, String] {
       opts.input = Some(args[i + 1])
       i = i + 2
     } else if flag == "--plan" {
+      match command {
+        "validate" | "svg" | "replay" | "batch" => ()
+        _ =>
+          return Err(
+            "'\{command}' does not accept --plan. Use validate for a plan or batch for a ledger.",
+          )
+      }
       if i + 1 >= args.length() {
         return Err("Missing value for --plan")
       }
@@ -1202,7 +1216,7 @@ fn main {
     js_set_exit_code(0)
     return
   }
-  let opts = match parse_opts(args, 1) {
+  let opts = match parse_opts(args) {
     Ok(o) => o
     Err(m) => {
       fail_stderr(m, 1)
