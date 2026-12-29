@@ -37,6 +37,20 @@ function check(name, fn) {
 }
 
 try {
+  check("an empty invocation shows help, an unknown command is a usage error", () => {
+    const empty = runCli([]);
+    const help = runCli(["--help"]);
+    assert.equal(empty.status, 0);
+    assert.equal(help.status, 0);
+    assert.ok(help.stdout.length > 0);
+    assert.equal(empty.stdout, help.stdout);
+    assert.equal(runCli(["unknown-command"]).status, 1);
+  });
+  check("single-batch ranking describes validity before score and the final ID tie-break", () => {
+    const r = runCli(["compare", "--input", "examples/case_c_compare_order.json"]);
+    assert.equal(r.status, 0);
+    assert.match(JSON.parse(r.stdout).ranking_rule, /^valid-first \(complete or partial\), BusinessScore.*strategy_id asc/);
+  });
   // === 1. Cross-batch external authoritative order validation ===
   const ledgerPath = path.join(tmpDir, "case_b_ledger.json");
   const genB = runCli([
@@ -322,6 +336,7 @@ try {
     assert.equal(r.status, 0);
     const j = JSON.parse(r.stdout);
     assert.equal(j.kind, "cross_batch_strategy_comparison");
+    assert.match(j.ranking_rule, /^valid-first \(sequence\), BusinessScore.*strategy_id asc/);
     assert.equal(j.batch_count, 2);
     assert.equal(j.best_strategy_id, "RemnantFirst+VerticalFirst");
     const rem = j.strategies.find((s) => s.stock_strategy === "remnant-first");

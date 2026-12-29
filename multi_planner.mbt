@@ -1036,8 +1036,8 @@ pub fn scenario_business_signature(
 
 ///|
 /// Deterministic comparison comparator across two StrategyComparisonEntry outcomes.
-/// Compares using `compare_business_scores` first; only breaks exact business ties
-/// deterministically using `strategy_id` for automatic winner selection.
+/// Valid complete or partial plans rank first. Within each group, compare business
+/// scores and then use MoonBit string order on `strategy_id` to break exact ties.
 pub fn compare_strategy_entries(
   a : StrategyComparisonEntry,
   b : StrategyComparisonEntry,

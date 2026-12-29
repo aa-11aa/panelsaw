@@ -11,6 +11,8 @@ moon run --target js cmd/panelsaw -- --version
 
 ### Exit Codes
 
+Running the CLI without arguments prints the same help as `--help` and exits with code 0. An unknown command exits with code 1.
+
 - `0`: Command succeeded under its own criteria (see below).
 - `1`: CLI usage/argument error, missing/unreadable input file, output file already exists (without `--force`), input/output path collision, write failure, or JSON protocol parse/schema error.
 - `2`: Planning missed complete delivery, comparison found no recommendable strategy, or an input check or independent validation failed.

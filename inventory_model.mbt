@@ -72,6 +72,7 @@ pub extend StockItem with @debug.Debug::{to_repr}
 /// All enabled thresholds (> 0) must be simultaneously satisfied using `>=`.
 /// When `allow_swap_dimensions` is false (default), width and height are checked strictly
 /// against `min_width` and `min_height` without swapping.
+/// When enabled, only remnants with `NoGrain` can also qualify with exchanged axes.
 #derive(Eq, Debug)
 pub(all) struct RecoveryRules {
   min_width : Int32

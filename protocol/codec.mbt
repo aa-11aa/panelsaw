@@ -3648,7 +3648,7 @@ pub fn encode_cross_batch_strategy_comparison(
     (
       "ranking_rule",
       JString(
-        "BusinessScore(delivered desc, new_board_area asc, scrap asc, kerf asc, cuts asc, strategy_id asc)",
+        "valid-first (sequence), BusinessScore(delivered desc, new_board_area asc, scrap asc, kerf asc, cuts asc), strategy_id asc (MoonBit string order)",
       ),
     ),
     ("strategies", JArray(rows_json)),
@@ -3820,7 +3820,7 @@ pub fn encode_strategy_comparison(
     (
       "ranking_rule",
       JString(
-        "BusinessScore(delivered desc, new_board_area asc, scrap asc, kerf asc, cuts asc, strategy_id asc)",
+        "valid-first (complete or partial), BusinessScore(delivered desc, new_board_area asc, scrap asc, kerf asc, cuts asc), strategy_id asc (MoonBit string order)",
       ),
     ),
     ("strategies", JArray(rows_json)),

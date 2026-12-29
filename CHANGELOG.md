@@ -2,6 +2,12 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.6
+
+- Describe validity, business score and the final strategy ID tie-break in both comparison reports. The `ranking_rule` text changes. Scoring, recommendations and JSON Protocol v1 remain unchanged.
+- Document no-argument help, RC3 string ordering and the grain restriction on remnant threshold swapping. Add CLI regression checks for help and ranking descriptions.
+- Update checkout and Node setup in the verification and Pages workflows.
+
 ## 0.1.5
 
 - Pin the compiler to MoonBit RC3 in CI and the web deployment. Check the library on Linux, Windows and macOS.
