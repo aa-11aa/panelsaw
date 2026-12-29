@@ -1,5 +1,5 @@
 ///|
-const CLI_VERSION : String = "panelsaw 0.1.7 (protocol v1)"
+const CLI_VERSION : String = "panelsaw 0.1.8 (protocol v1)"
 
 ///|
 fn cli_help_text() -> String {
@@ -991,9 +991,7 @@ fn run_replay(opts : CliOpts) -> Unit {
         doc.parts,
         plan,
       )
-      let out_json = @protocol.stringify_json(
-        @protocol.encode_single_board_replay(rep),
-      )
+      let out_json = @protocol.stringify_json(@replay_output.single(rep, plan))
       match
         write_output_safe(
           opts.output,
@@ -1027,9 +1025,7 @@ fn run_replay(opts : CliOpts) -> Unit {
         plan,
         closing,
       )
-      let out_json = @protocol.stringify_json(
-        @protocol.encode_multi_board_replay(mrep),
-      )
+      let out_json = @protocol.stringify_json(@replay_output.multi(mrep, plan))
       match
         write_output_safe(
           opts.output,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { checkOrderTransitions } from "./browser_order_transition_checks.mjs";
 
 export async function checkCompareSources({ cdp, click, fresh, uploadText, examples, userDataDir, sleep }) {
   await fresh();
@@ -55,5 +56,6 @@ export async function checkCompareSources({ cdp, click, fresh, uploadText, examp
   await verify("after-demo", "CUSTOM", "SIDE", 710, 1, true);
   await uploadText(text);
   await verify("reimport", "CUSTOM", "SIDE", 710, 1, true);
+  await checkOrderTransitions({ cdp, fresh, uploadText, examples, userDataDir, sleep });
   return {records};
 }

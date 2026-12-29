@@ -8,14 +8,31 @@
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
 - **视频演示**：[六刀切出三件成品，再看余料如何跨单复用](https://raw.githubusercontent.com/aa-11aa/panelsaw/main/.github/demo/panelsaw-0.1.5-zh.mp4)（0.1.5，1 分 44 秒，MP4，中文合成旁白） · [字幕](https://github.com/aa-11aa/panelsaw/blob/main/.github/demo/panelsaw-0.1.5-zh.srt)
-- **MoonBit 模块**：`aa-11aa/panelsaw`（`0.1.7`，许可证 `MIT`）。
+- **MoonBit 模块**：`aa-11aa/panelsaw`（`0.1.8`，许可证 `MIT`）。
 - **版本记录**：[更新日志](CHANGELOG.md) · [Mooncakes 版本列表](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ---
 
 ## 先试一次逐刀校验
 
-从源码根目录运行下面的反例，或直接打开[在线工作台](https://aa-11aa.github.io/panelsaw/)查看逐刀回放。使用 MoonBit RC3 和 Node.js 22 以上版本。
+在[在线工作台](https://aa-11aa.github.io/panelsaw/)打开三阶段样例，按第 1 刀到第 6 刀回放，检查三件成品的去向。也可以在源码根目录使用 MoonBit RC3、Node.js 22 或更高版本和 Bash 运行以下命令。
+
+```bash
+(
+  set -eu
+  out="$(mktemp -d)"
+  order=examples/case_a_3stage_order.json
+  moon run --target js cmd/panelsaw -- plan --input "$order" --cut-strategy vertical-first --output "$out/plan.json"
+  moon run --target js cmd/panelsaw -- validate --input "$order" --plan "$out/plan.json"
+  printf '方案文件 %s\n' "$out/plan.json"
+)
+```
+
+校验结果应为 `is_valid=true`。打开方案文件，查看 `plan.stats`。本例用 6 刀切出 3 件，成品 526100 mm²、锯缝 9240 mm²、余料 64660 mm²，三者之和等于原板的 600000 mm²。
+
+**校验通过时还要看交付数量。** 一张板可以成功切出 1 件，同时还有 1 件未交付。此时方案的 `plan.status` 为 `partial`。在回放 JSON 中查看顶层 `delivery`，其中 `delivered_part_count` 和 `requested_part_count` 分别是已交付数和需求数，`unplaced_part_ids` 列出欠件。旧版回放可能没有这个字段，需对照原订单和方案。
+
+再试一个方向错误的方案。下方 Bash 命令核对预期退出码 2。
 
 ```bash
 rc=0
@@ -23,7 +40,7 @@ moon run --target js cmd/panelsaw -- validate --input examples/case_d_unexecutab
 test "$rc" -eq 2
 ```
 
-这份方案的第 3 刀方向违反阶段约束，预期输出 `StageDirectionMismatch`、`step: 3`，校验命令退出 2。这个结果只针对该方案。要看通过的例子，见第 7 节的三阶段订单。
+报告应指出 `StageDirectionMismatch` 和 `step: 3`。第 3 刀违反了该阶段的方向约束。这个结论只针对给定方案，订单可能还有其他可行切法。
 
 ## 1. 项目目标与应用场景
 
@@ -107,18 +124,18 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-### 方式 A：通过 MoonBit 模块依赖引入（`0.1.7`）
+### 方式 A：通过 MoonBit 模块依赖引入（`0.1.8`）
 
 在消费模块根目录运行以下命令添加注册表依赖，随后核对 `moon.mod` 中的实际版本。要使用本地维护副本，请采用方式 B。
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.7
+moon add aa-11aa/panelsaw@0.1.8
 ```
 
-固定到 0.1.7 时，`moon.mod` 的声明为：
+固定到 0.1.8 时，`moon.mod` 的声明为：
 
 ```
-import { "aa-11aa/panelsaw@0.1.7" }
+import { "aa-11aa/panelsaw@0.1.8" }
 ```
 
 在 `moon.pkg` 中导入并运行：
@@ -141,10 +158,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.7" }
+import { "aa-11aa/panelsaw@0.1.8" }
 ```
 
-上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，`aa-11aa/panelsaw@0.1.7` 是本地工作区中的库版本。
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，`aa-11aa/panelsaw@0.1.8` 是本地工作区中的库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```
@@ -213,7 +230,7 @@ moon run --target js cmd/panelsaw -- compare --input examples/case_e_cross_batch
 
 ## 8. Wasm 浏览器工作台本地构建与预览
 
-详见 [docs/web-demo.md](docs/web-demo.md)：
+改动订单后，旧图仅供对照。页面显示“参数已改，待重算”，重新计算后才能下载。切换模式或样例再返回，可继续编辑当前页面中的草稿。读取新文件期间也会暂停下载，防止拿到上一份订单的方案。详见[浏览器操作说明](docs/web-demo.md)。
 
 ```bash
 moon build --target wasm --release

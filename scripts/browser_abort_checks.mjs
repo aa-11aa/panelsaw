@@ -12,6 +12,7 @@ export async function checkAbortViews({ cdp, click, fresh, uploadText, examples,
     const slider = el("step-slider");
     return {
       step: el("step-indicator").textContent, summary: el("step-summary").textContent,
+      subtitle: el("canvas-subtitle").textContent, alert: el("canvas-alert").textContent,
       slider: [slider.value, slider.max], badge: el("valid-badge").textContent,
       play: el("btn-play-toggle").textContent, error: el("global-error").textContent,
       disabled: [...document.querySelectorAll("#replay-bar button, #play-speed, #step-slider")].map(x => x.disabled),
@@ -48,6 +49,8 @@ export async function checkAbortViews({ cdp, click, fresh, uploadText, examples,
     if (aborted) {
       assert.match(ui.badge, /提前中止/);
       assert.doesNotMatch(ui.right, /PASS/);
+      assert.match(ui.subtitle, board ? /本批全部交付/ : /交付未确认/);
+      assert.doesNotMatch(ui.subtitle + ui.alert, /整单全部交付|整单部分交付/);
     } else assert.match(ui.badge, /PASS/);
 
     const dir = path.join(userDataDir, "downloads-" + label);
@@ -62,6 +65,13 @@ export async function checkAbortViews({ cdp, click, fresh, uploadText, examples,
     assert.equal(ui.rows.length, 3);
     for (const [i, s] of rows.entries()) {
       assert.equal(s.aborted, aborted);
+      if (aborted) {
+        assert.equal(s.is_valid, false);
+        assert.deepEqual(ui.rows[i], [
+          "#" + s.rank, s.strategy_id, `已尝试 ${s.executed_batch_count}/${s.planned_batch_count} 批，交付总量未确认`, "FAIL",
+        ], label);
+        continue;
+      }
       const pct = s.cross_batch_utilization === null ? "N/A (分母为 0)" :
         (Number(s.cross_batch_utilization) * 100).toFixed(2) + "%";
       assert.deepEqual(ui.rows[i], [
@@ -140,4 +150,80 @@ export async function checkAbortViews({ cdp, click, fresh, uploadText, examples,
   assert.match(await cdp.ev('document.querySelector("#dock-content").innerText'), /P1/);
   await uploadText(examples.cross);
   await verify("recovered", good);
+
+  // Two valid plans may have identical cuts and different delivery obligations.
+  async function checkDelivery(mode, badge, visible, missing = "") {
+    const ui = await view();
+    assert.ok(ui.badge.includes(badge), ui.badge);
+    assert.ok(ui.subtitle.includes(visible), ui.subtitle);
+    if (missing) assert.ok(ui.alert.includes(missing), ui.alert);
+    const dir = fs.mkdtempSync(path.join(userDataDir, "delivery-"));
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir });
+    await click("#btn-download-svg");
+    const file = await download(dir, "panelsaw_" + mode + ".svg");
+    const xml = await cdp.ev(`(() => {
+      const doc = new DOMParser().parseFromString(${JSON.stringify(file)}, "image/svg+xml");
+      return [doc.documentElement.localName, doc.querySelector("title")?.textContent,
+        doc.querySelector("text")?.textContent, doc.querySelector("desc")?.textContent];
+    })()`);
+    assert.equal(xml[0], "svg");
+    assert.ok(xml[1].includes(visible) && xml[2].includes(visible), xml[2]);
+    if (missing) assert.ok(xml[3].includes(missing), xml[3]);
+    else assert.doesNotMatch(xml[3], /Unplaced IDs/);
+    return file;
+  }
+  const single = JSON.parse(examples.single);
+  single.board = { width: 531, height: 331 };
+  single.rules = { max_stages: 2, kerf: 4, trim_left: 5, trim_right: 6, trim_top: 7, trim_bottom: 4 };
+  single.parts = [{ id: "框料・甲𠮷", width: 320, height: 520, allow_rotate: true }];
+  await uploadText(JSON.stringify(single));
+  const first = await checkDelivery("replay", "校验 PASS", "全部交付 1/1");
+  const id = "余件-β<&𠮷>";
+  single.parts.push({ id, width: 19, height: 21, allow_rotate: false });
+  await uploadText(JSON.stringify(single));
+  assert.equal((await view()).step, "Step 0 / 0");
+  assert.notEqual(await checkDelivery("replay", "校验通过", "部分交付 1/2", id), first);
+  single.rules.max_stages = 1;
+  await uploadText(JSON.stringify(single));
+  assert.match((await view()).subtitle, /交付未确认/);
+  assert.doesNotMatch((await view()).right, /全部交付|部分交付|成品交付/);
+
+  const multi = JSON.parse(examples.multi);
+  multi.order.parts.push({ ...multi.order.parts[0], id, width: 9999 });
+  await uploadText(JSON.stringify(multi));
+  await checkDelivery("compare", "本批部分交付", "本批部分交付 4/5", id);
+
+  const cross = JSON.parse(examples.cross);
+  cross.initial_inventory.length = 1;
+  const second = cross.batches[1].order.parts;
+  second[0].width = 397;
+  await uploadText(JSON.stringify(cross));
+  await click('[data-cmp-bidx="1"]');
+  const full = await checkDelivery("compare", "整单全部交付 2/2", "本批全部交付 1/1");
+  second.push({ ...second[0], id, width: 42, height: 41 });
+  await uploadText(JSON.stringify(cross));
+  await click('[data-cmp-bidx="1"]');
+  const partial = await checkDelivery("compare", "整单部分交付 2/3", "本批部分交付 1/2", id);
+  assert.notEqual(partial, full);
+  await click('[data-cmp-bidx="0"]');
+  await checkDelivery("compare", "整单部分交付 2/3", "本批全部交付 1/1");
+  assert.ok(!(await view()).alert.includes(id));
+
+  // The selected strategy may deliver less than the recommended one.
+  const mixed = JSON.parse(examples.cross);
+  const third = structuredClone(mixed.batches[1]);
+  third.order.batch_id = "追加";
+  const part = third.order.parts[0];
+  part.width = 800;
+  third.order.parts.push({ ...part, id: "角", width: 197 });
+  mixed.batches.push(third);
+  await uploadText(JSON.stringify(mixed));
+  await click('[data-right-strat="new-first"]');
+  await click('[data-cmp-bidx="2"]');
+  await checkDelivery("compare", "整单部分交付 3/4", "本批部分交付 1/2", part.id);
+  await click('[data-right-strat="remnant-first"]');
+  await click('[data-cmp-bidx="2"]');
+  await checkDelivery("compare", "整单全部交付 4/4", "本批全部交付 2/2");
+  assert.equal((await view()).alert, "");
+  console.log("DELIVERY_PASS zero-cut, multi-board, batches, strategy and SVG downloads");
 }

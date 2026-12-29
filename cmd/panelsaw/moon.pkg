@@ -1,6 +1,7 @@
 import {
   "aa-11aa/panelsaw" @lib,
   "aa-11aa/panelsaw/protocol",
+  "aa-11aa/panelsaw/internal/replay_output",
   "aa-11aa/panelsaw/replay",
   "aa-11aa/panelsaw/render",
 }

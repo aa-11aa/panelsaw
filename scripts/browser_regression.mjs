@@ -605,6 +605,100 @@ try {
     assert.equal(await cdp.evalExpr(`document.getElementById("step-indicator").textContent`), "Step 6 / 6");
   });
 
+  await check("Pending or rejected edits cannot export earlier JSON or SVG", async () => {
+    const rows = await cdp.evalExpr(`(() => {
+      const q = s => document.querySelector(s);
+      const type = (s, value) => {
+        q(s).value = value;
+        q(s).dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const snapshot = () => ({
+        badge: q("#valid-badge").textContent,
+        blocked: q("#btn-download-svg").disabled && q("#btn-download-json").disabled,
+      });
+      const rows = [];
+      for (const [mode, field, run] of [
+        ["replay", "#in-bw", "#btn-run-single"],
+        ["remnant", "#rem-min-w", "#btn-run-remnant"],
+        ["compare", "#cmp-e-p1w", "#btn-cmp-run-e"],
+      ]) {
+        q('[data-mode="' + mode + '"]').click();
+        q("#btn-reset-demo").click();
+        if (mode === "compare") q("#btn-ds-e").click();
+        const original = q(field).value;
+        type(field, "1.5");
+        const edit = snapshot();
+        q(run).click();
+        const rejected = snapshot();
+        type(field, mode === "remnant" ? "50" : original);
+        if (mode === "remnant") q("button[data-stock-id]").click();
+        if (mode === "compare") q("button[data-right-strat]").click();
+        const browse = snapshot();
+        const preserved = q(field).value;
+        q(run).click();
+        rows.push({ mode, edit, rejected, browse, preserved, ready: !q("#btn-download-json").disabled });
+      }
+      return rows;
+    })()`);
+    for (const row of rows) {
+      for (const status of [row.edit, row.rejected, row.browse]) {
+        assert.ok(status.blocked && !status.badge.includes("PASS"), row.mode);
+      }
+      assert.equal(row.rejected.badge, "输入非法");
+      if (row.mode === "remnant") assert.equal(row.preserved, "50");
+      assert.ok(row.ready);
+    }
+  });
+
+  await check("Case E direction changes validate and use the visible width", async () => {
+    const result = await cdp.evalExpr(`(() => {
+      const width = document.querySelector("#cmp-e-p1w");
+      const direction = document.querySelector("#cmp-cut-strat");
+      const setDirection = (value) => {
+        direction.value = value;
+        direction.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      width.value = "x";
+      setDirection("horizontal-first");
+      const rejected = document.querySelector("#btn-download-json").disabled;
+      width.value = "3000";
+      setDirection("vertical-first");
+      const current = () => JSON.stringify(window.__PANELSAW_DEBUG__.lastResult);
+      const bySelection = current();
+      document.querySelector("#btn-cmp-run-e").click();
+      const equal = bySelection === current();
+      const aborted = window.__PANELSAW_DEBUG__.lastResult.comparison.strategies.every(s => s.aborted);
+      document.querySelector("#btn-cmp-reset-600").click();
+      return { rejected, equal, aborted, restored: document.querySelector("#valid-badge").textContent };
+    })()`);
+    assert.ok(result.rejected && result.aborted && result.equal);
+    assert.match(result.restored, /PASS/);
+  });
+
+  await check("Mode tabs support manual keyboard activation and named fields", async () => {
+    const press = async (key, windowsVirtualKeyCode) => {
+      for (const type of ["keyDown", "keyUp"]) {
+        const text = type === "keyDown" && key === "Enter" ? "\r" : "";
+        await cdp.send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode, text });
+      }
+    };
+    await cdp.evalExpr('document.querySelector(".mode-tab.active").focus()');
+    await press("Home", 36);
+    assert.ok(await cdp.evalExpr('document.activeElement.dataset.mode === "replay" && document.querySelector("#cmp-e-p1w") !== null'));
+    for (const mode of ["replay", "remnant", "compare", "conflict"]) {
+      if (mode !== "replay") await press("ArrowRight", 39);
+      await press("Enter", 13);
+      const selected = await cdp.evalExpr(`(() => {
+        const active = document.querySelector('.mode-tab[aria-selected="true"]');
+        const panel = document.getElementById(active.getAttribute("aria-controls"));
+        const named = [...panel.querySelectorAll("input, select")].every(e => e.labels.length || e.hasAttribute("aria-label"));
+        return active === document.activeElement && named && panel.getAttribute("aria-labelledby") === active.id
+          && document.querySelectorAll('.mode-tab[tabindex="0"]').length === 1 && active.dataset.mode;
+      })()`);
+      assert.equal(selected, mode);
+    }
+  });
+
   assert.equal(cdp.exceptions.length, 0, `Uncaught exceptions: ${cdp.exceptions.join("; ")}`);
   assert.equal(cdp.consoleErrors.length, 0, `Console errors: ${cdp.consoleErrors.join("; ")}`);
   console.log(`ALL_BROWSER_REGRESSIONS_PASSED=${passed} UNCAUGHT_EXCEPTIONS=0 CONSOLE_ERRORS=0`);

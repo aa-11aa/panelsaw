@@ -182,4 +182,63 @@ check("invalid multi-board planning preserves recomputed preflight diagnostics",
   }
 });
 
+check("order-bound replay distinguishes valid partial delivery from a complete cut", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "panelsaw-replay-"));
+  const input = path.join(dir, "order.json");
+  const plan = path.join(dir, "plan.json");
+  const id = '未交付-β & "δ"';
+  const single = {
+    schema_version: 1, kind: "single_board_order", board: { width: 500, height: 300 },
+    rules: { kerf: 3, max_stages: 2 },
+    parts: [{ id: "full", width: 500, height: 300, allow_rotate: false }],
+  };
+  const multi = JSON.parse(fs.readFileSync(path.join(repoRoot, "examples/case_b_order_a.json"), "utf8"));
+  const replay = () => callCli(["replay", "--input", input, "--plan", plan]);
+  try {
+    for (const [order, op] of [[single, 1], [multi, 4]]) {
+      const parts = op === 1 ? order.parts : order.order.parts;
+      const params = op === 1 ? [] : ["--stock-strategy", "remnant-first"];
+      for (const partial of [false, true]) {
+        if (partial) parts.push({ ...parts[0], id, width: 1200 });
+        fs.writeFileSync(input, JSON.stringify(order));
+        const generated = callCli(["plan", "--input", input, ...params]);
+        assert.equal(generated.status, partial ? 2 : 0);
+        fs.writeFileSync(plan, generated.stdout);
+        const valid = replay();
+        assert.equal(valid.status, 0);
+        const doc = JSON.parse(valid.stdout);
+        assert.deepEqual(doc.delivery, {
+          status: partial ? "partial" : "complete",
+          delivered_part_count: 1, requested_part_count: parts.length,
+          unplaced_part_ids: partial ? [id] : [],
+        });
+        assert.deepEqual(callWasm(op, order).replay, doc);
+        if (op === 1) {
+          assert.equal(doc.replay.steps.length, 0);
+          assert.deepEqual(callWasm(9, JSON.stringify(order) + "\0" + generated.stdout).replay, doc);
+        }
+        if (partial) {
+          const altered = JSON.parse(generated.stdout);
+          altered.plan.unplaced_part_ids = [];
+          altered.plan.status = "complete";
+          fs.writeFileSync(plan, JSON.stringify(altered));
+          const invalid = replay();
+          assert.equal(invalid.status, 2);
+          assert.equal(JSON.parse(invalid.stdout).delivery, null);
+        }
+      }
+    }
+    const cross = JSON.parse(fs.readFileSync(path.join(repoRoot, "examples/case_b_cross_order.json"), "utf8"));
+    const second = cross.batches[1].order.parts;
+    second.push({ ...second[0], id, width: 1200 });
+    const reports = callWasm(7, cross).execution.batch_replays;
+    assert.equal(reports[0].delivery.status, "complete");
+    assert.deepEqual(reports[1].delivery, {
+      status: "partial", delivered_part_count: 1, requested_part_count: 2, unplaced_part_ids: [id],
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 console.log(`ALL_WASM_CLI_PARITY_PASSED=${passed}`);

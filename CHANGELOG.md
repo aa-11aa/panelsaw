@@ -2,6 +2,14 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.8
+
+- Keep edited order fields when switching views. The workbench disables downloads during edits and pending imports. A delayed read cannot overwrite a newer selection or a later edit.
+- Let keyboard users move between mode tabs and keep the visible Case E width when changing direction. Browser tests check actual downloads against the active orders.
+- Split protocol v1 by document type and add a [validation walkthrough](docs/protocol-v1.md). A regression test checks external order binding even when a board needs no cuts. The existing public library signatures and planning rules are unchanged.
+- Separate verified cuts from fulfilled demand in SVG and workbench summaries. Order-bound CLI and web replays now include a [delivery summary](docs/protocol-v1.md#reading-delivery-in-replay-output). Readers with fixed output key lists should allow the new field. Invalid plans have no verified delivery.
+- Identify the differing field for stock records that look the same by ID and size. This covers both initial stock and boards added during a batch.
+
 ## 0.1.7
 
 - Keep the first completed output when concurrent CLI commands select the same new path. Default file output requires hard-link support. Use stdout when the destination filesystem lacks it. Only an explicit `--force` can replace another output.

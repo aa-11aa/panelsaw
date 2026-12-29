@@ -202,3 +202,156 @@ test "opening remnant is external once, its reissued child is internal" {
     assert_eq(row.cross_batch_utilization_bps, Some(9000L))
   }
 }
+
+///|
+test "a zero-cut ledger is bound to the full external order" {
+  // With no remainder or kerf, these metadata changes leave the area equal.
+  let board = @panelsaw.StockItem::new_board("raw", 600, 500, "OAK", 18)
+  let initial : @panelsaw.Inventory = { items: [board], }
+  let step = input_step("cut", 600, [])
+  let (plan, closing) = @panelsaw.plan_batch(
+    initial.clone(),
+    step.order,
+    RemnantFirst,
+    VerticalFirst,
+  )
+  let ledger : Array[@panelsaw.BatchRecord] = [
+    {
+      added_new_boards: [],
+      order: step.order,
+      plan,
+      closing_inventory: closing,
+    },
+  ]
+  let doc : @protocol.CrossBatchOrderDoc = {
+    initial_inventory: initial,
+    batches: [step],
+  }
+  let ok = @protocol.validate_ledger_against_order(doc, initial, ledger)
+  assert_true(ok.is_valid)
+  assert_eq(ok.area_balance_error, 0L)
+  assert_true(ok.recomputed_stats is Some(_))
+  let part = step.order.parts[0]
+  let rotated : @panelsaw.OrderPart = {
+    ..part,
+    part: { ..part.part, allow_rotate: true, },
+  }
+  let auxiliary = @panelsaw.StockItem::new_board("extra", 100, 100, "OAK", 18)
+  let alternatives : Array[
+    (@protocol.CrossBatchOrderDoc, @panelsaw.BatchValidationCode),
+  ] = [
+    (
+      { ..doc, initial_inventory: @panelsaw.Inventory::new(), },
+      StockStateMismatch,
+    ),
+    (
+      { ..doc, batches: [{ ..step, added_new_boards: [auxiliary], }], },
+      StockStateMismatch,
+    ),
+    (
+      {
+        ..doc,
+        batches: [{ ..step, order: { ..step.order, parts: [rotated], }, }],
+      },
+      InvalidBatchInput,
+    ),
+    (
+      {
+        ..doc,
+        batches: [
+          {
+            ..step,
+            order: { ..step.order, remnant_trim: ExplicitRetrim(1, 0, 0, 0), },
+          },
+        ],
+      },
+      EffectiveRulesMismatch,
+    ),
+    (
+      {
+        ..doc,
+        batches: [
+          {
+            ..step,
+            order: {
+              ..step.order,
+              recovery: @panelsaw.RecoveryRules::strict(101, 100, 0L),
+            },
+          },
+        ],
+      },
+      InvalidRecoveryRules,
+    ),
+  ]
+  for (other, code) in alternatives {
+    let rejected = @protocol.validate_ledger_against_order(
+      other, initial, ledger,
+    )
+    assert_false(rejected.is_valid)
+    assert_eq(rejected.issues[0].code, code)
+    assert_true(rejected.recomputed_stats is None)
+  }
+  let again = @protocol.validate_ledger_against_order(doc, initial, ledger)
+  assert_eq(again, ok)
+}
+
+///|
+test "stock metadata diagnostics identify the field on the correct side" {
+  let original = @panelsaw.StockItem::new_board(
+    "raw",
+    600,
+    500,
+    "OAK",
+    18,
+    source_batch_id="INITIAL",
+  )
+  let replacement = { ..original, source_batch_id: "期初-南", }
+  for added in [false, true] {
+    let initial : @panelsaw.Inventory = {
+      items: if added {
+        []
+      } else {
+        [original]
+      },
+    }
+    let step = input_step("test", 600, if added { [original] } else { [] })
+    let (plan, closing) = @panelsaw.plan_batch_with_additions(
+      initial.clone(),
+      step.added_new_boards,
+      step.order,
+      RemnantFirst,
+      VerticalFirst,
+    )
+    let ledger : Array[@panelsaw.BatchRecord] = [
+      {
+        added_new_boards: step.added_new_boards,
+        order: step.order,
+        plan,
+        closing_inventory: closing,
+      },
+    ]
+    let baseline : @protocol.CrossBatchOrderDoc = {
+      initial_inventory: initial,
+      batches: [step],
+    }
+    let control = @protocol.validate_ledger_against_order(
+      baseline, initial, ledger,
+    )
+    assert_true(control.is_valid)
+    let changed = if added {
+      { ..baseline, batches: [{ ..step, added_new_boards: [replacement], }], }
+    } else {
+      { ..baseline, initial_inventory: { items: [replacement], }, }
+    }
+    let result = @protocol.validate_ledger_against_order(
+      changed, initial, ledger,
+    )
+    assert_false(result.is_valid)
+    let issue = result.issues[0]
+    let name = if added { "added_new_boards" } else { "initial_inventory" }
+    assert_eq(issue.code, StockStateMismatch)
+    assert_eq(issue.stock_id, Some("raw"))
+    assert_eq(issue.expected, "\{name}[0].source_batch_id = \"期初-南\"")
+    assert_eq(issue.actual, "\{name}[0].source_batch_id = \"INITIAL\"")
+  }
+}

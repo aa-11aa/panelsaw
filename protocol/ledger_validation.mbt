@@ -22,6 +22,37 @@ fn make_ext_issue(
 }
 
 ///|
+/// Report the first differing wire field. IDs and dimensions alone can be
+/// identical for records from two different batches. JSON quoting preserves
+/// the difference between an absent parent and a literal ID such as "null".
+fn stock_difference(
+  path : String,
+  expected : @panelsaw.StockItem,
+  actual : @panelsaw.StockItem,
+) -> (String, String) {
+  let lhs = encode_stock_item(expected)
+  let rhs = encode_stock_item(actual)
+  match (lhs, rhs) {
+    (JObject(a), JObject(b)) if a.length() == b.length() =>
+      for i, kv in a {
+        let (key, before) = kv
+        let (field, after) = b[i]
+        if key == field && before != after {
+          return (
+            "\{path}.\{key} = \{stringify_json(before, pretty=false)}",
+            "\{path}.\{key} = \{stringify_json(after, pretty=false)}",
+          )
+        }
+      }
+    _ => ()
+  }
+  (
+    "\{path} = \{stringify_json(lhs, pretty=false)}",
+    "\{path} = \{stringify_json(rhs, pretty=false)}",
+  )
+}
+
+///|
 /// Independently validate a cross-batch ledger against an external authoritative
 /// `CrossBatchOrderDoc`. Never invokes the planner.
 /// Verifies initial inventory, batch count/order/IDs, added new boards, parts,
@@ -52,13 +83,18 @@ pub fn validate_ledger_against_order(
       let exp = order_doc.initial_inventory.items[i]
       let act = ledger_init.items[i]
       if exp != act {
+        let (expected, actual) = stock_difference(
+          "initial_inventory[\{i}]",
+          exp,
+          act,
+        )
         issues.push(
           make_ext_issue(
             StockStateMismatch,
             None,
             Some(exp.id),
-            "stock[\{i}] id=\{exp.id} \{exp.width}x\{exp.height} \{exp.material} \{exp.thickness}mm",
-            "stock[\{i}] id=\{act.id} \{act.width}x\{act.height} \{act.material} \{act.thickness}mm",
+            expected,
+            actual,
             "Ledger initial inventory item does not match external authoritative order.",
           ),
         )
@@ -101,7 +137,7 @@ pub fn validate_ledger_against_order(
         ),
       )
     }
-    if eb.added_new_boards != lb.added_new_boards {
+    if eb.added_new_boards.length() != lb.added_new_boards.length() {
       issues.push(
         make_ext_issue(
           StockStateMismatch,
@@ -112,6 +148,28 @@ pub fn validate_ledger_against_order(
           "Ledger added_new_boards does not match external order.",
         ),
       )
+    } else {
+      for j, board in eb.added_new_boards {
+        let recorded = lb.added_new_boards[j]
+        if board != recorded {
+          let (expected, actual) = stock_difference(
+            "added_new_boards[\{j}]",
+            board,
+            recorded,
+          )
+          issues.push(
+            make_ext_issue(
+              StockStateMismatch,
+              Some(bid),
+              Some(board.id),
+              expected,
+              actual,
+              "Ledger added board does not match external order.",
+            ),
+          )
+          break
+        }
+      }
     }
     if eb.order.rules != lb.order.rules {
       issues.push(

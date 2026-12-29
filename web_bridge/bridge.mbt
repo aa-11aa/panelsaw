@@ -111,7 +111,7 @@ fn handle_single_plan(src : String, cs : @panelsaw.PlanStrategy) -> String {
       ("ok", @protocol.JsonVal::JBool(true)),
       ("plan", @protocol.encode_single_board_plan(plan, validation=Some(val))),
       ("validation", @protocol.encode_single_validation_report(val)),
-      ("replay", @protocol.encode_single_board_replay(rep)),
+      ("replay", @replay_output.single(rep, plan)),
       ("svg", @protocol.JsonVal::JString(svg)),
     ]),
   )
@@ -166,7 +166,7 @@ fn handle_multi_plan(
         "validation",
         @protocol.encode_batch_validation_report("multi_board_plan", val),
       ),
-      ("replay", @protocol.encode_multi_board_replay(mrep)),
+      ("replay", @replay_output.multi(mrep, plan)),
       ("svg", @protocol.JsonVal::JString(svg)),
     ]),
   )
@@ -224,7 +224,7 @@ fn handle_multi_compare(src : String, cs : @panelsaw.PlanStrategy) -> String {
               validation=Some(entry.validation),
             ),
           ),
-          ("replay", @protocol.encode_multi_board_replay(mrep)),
+          ("replay", @replay_output.multi(mrep, plan)),
           ("svg", @protocol.JsonVal::JString(svg)),
         ]),
       ),
@@ -288,7 +288,7 @@ fn run_cross_batch_detail(
       plan,
       closing,
     )
-    batch_replays.push(@protocol.encode_multi_board_replay(mrep))
+    batch_replays.push(@replay_output.multi(mrep, plan))
     batch_svgs.push(@protocol.JsonVal::JString(svg))
     let commit_res = working.commit_batch(
       b.added_new_boards,
@@ -474,7 +474,7 @@ fn handle_validate_single_external(payload : String) -> String {
     @protocol.JsonVal::JObject([
       ("ok", @protocol.JsonVal::JBool(true)),
       ("validation", @protocol.encode_single_validation_report(val)),
-      ("replay", @protocol.encode_single_board_replay(rep)),
+      ("replay", @replay_output.single(rep, plan)),
       ("svg", @protocol.JsonVal::JString(svg)),
     ]),
   )

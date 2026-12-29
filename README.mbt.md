@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.7`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.8`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.7`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.8`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -19,6 +19,14 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 - **Cross-Order Remnant Reuse & Multi-Strategy Comparison**: Tracks stock lineage (`NewBoard → ReusableRemnant → Scrap`), enforces strict `>=` recovery thresholds, and compares `NewStockFirst`, `RemnantFirst`, and `BestFit` on isolated inventory snapshots using `BusinessScore`.
 - **Protocol v1, CLI, Static SVG & Wasm Web Workbench**: Strict JSON Protocol v1 (`protocol/`), step-by-step replay (`replay/`), offline SVG renderer (`render/`), Node.js CLI (`cmd/panelsaw/`), and standard linear-memory Wasm browser bridge (`web_bridge/` + `web/`).
 
+## Check a result
+
+Open the [workbench](https://aa-11aa.github.io/panelsaw/) and replay all six cuts of the three-stage sample. The three finished parts use 526100 mm². Add 9240 mm² of kerf loss and 64660 mm² of remnants to recover the original 600000 mm². The [command-line walkthrough](README.md) also shows a plan that fails at cut 3.
+
+A valid plan can still be partial. Check the delivered and requested counts in the drawing and the `delivery` object in the CLI replay. For older exports without that field, compare the original order with the validated plan.
+
+Editing dimensions leaves the previous drawing on screen for comparison. Run the planner again before downloading. Downloads also pause while a new file is being read.
+
 ## Toolchain Requirements
 
 - **MoonBit**: `moonc >= 1.0.0-rc3` (CI pins RC3).
@@ -29,17 +37,17 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.7`)
+### Option A: Versioned Module Dependency (`0.1.8`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.7
+moon add aa-11aa/panelsaw@0.1.8
 ```
 
-To pin version 0.1.7 in `moon.mod`:
+To pin version 0.1.8 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.7" }
+import { "aa-11aa/panelsaw@0.1.8" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -55,10 +63,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.7" }
+import { "aa-11aa/panelsaw@0.1.8" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.7` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.8` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```

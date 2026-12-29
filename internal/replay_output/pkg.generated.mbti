@@ -1,0 +1,21 @@
+// Generated file, DON'T EDIT IT
+package "aa-11aa/panelsaw/internal/replay_output"
+
+import {
+  "aa-11aa/panelsaw",
+  "aa-11aa/panelsaw/protocol",
+  "aa-11aa/panelsaw/replay",
+}
+
+// Values
+pub fn multi(@replay.MultiBoardReplay, @panelsaw.MultiBoardPlan) -> @protocol.JsonVal
+
+pub fn single(@replay.CutReplay, @panelsaw.CutPlan) -> @protocol.JsonVal
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

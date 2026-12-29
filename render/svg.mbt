@@ -51,6 +51,9 @@ fn truncate_label(s : String, max_chars : Int32) -> String {
   let chars : Array[Char] = []
   for c in s {
     chars.push(c)
+    if chars.length() > max_chars {
+      break
+    }
   }
   if chars.length() <= max_chars {
     return s
@@ -91,6 +94,7 @@ fn render_board_section(
   title : String,
   y_offset : Double,
   canvas_w : Double,
+  batch_valid~ : Bool = true,
 ) -> Double {
   let pad_x = 36.0
   let draw_max_w = canvas_w - 2.0 * pad_x
@@ -120,12 +124,12 @@ fn render_board_section(
   buf.write_string(
     "    <rect x=\"16\" y=\"\{fmt2(y_offset)}\" width=\"\{fmt2(canvas_w - 32.0)}\" height=\"40\" rx=\"6\" fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>\n",
   )
-  let status_color = if rep.is_valid { "#15803d" } else { "#b91c1c" }
-  let status_bg = if rep.is_valid { "#dcfce7" } else { "#fee2e2" }
-  let status_text = if rep.is_valid {
-    "VALID / 校验通过"
+  let (status_text, status_color, status_bg) = if !rep.is_valid {
+    ("INVALID / 校验失败", "#b91c1c", "#fee2e2")
+  } else if !batch_valid {
+    ("单板有效，整批未通过", "#92400e", "#fef3c7")
   } else {
-    "INVALID / 校验失败"
+    ("VALID / 校验通过", "#15803d", "#dcfce7")
   }
   buf.write_string(
     "    <text x=\"28\" y=\"\{fmt2(y_offset + 25.0)}\" font-size=\"14\" font-weight=\"bold\" fill=\"#0f172a\">\{escape_xml(title)} — \{rep.board.width} x \{rep.board.height} mm (kerf=\{rep.rules.kerf} mm, max_stages=\{rep.rules.max_stages})</text>\n",
@@ -437,16 +441,60 @@ fn render_board_section(
 }
 
 ///|
-/// Write standalone SVG header, reusable scrap-hatch pattern, and legend strip.
+/// This list is only used after independent validation of the plan and IDs.
+fn missing_description(ids : Array[String]) -> String {
+  let buf = StringBuilder()
+  buf.write_string("未完成板件 ID / Unplaced IDs: ")
+  let mut shortened = ids.length() > 6
+  for i = 0; i < ids.length() && i < 6; i = i + 1 {
+    if i > 0 {
+      buf.write_string("、")
+    }
+    let label = truncate_label(ids[i], 40)
+    if label != ids[i] {
+      shortened = true
+    }
+    buf.write_string(label)
+  }
+  if shortened {
+    buf.write_string("（列表或标识已截断，详见方案 JSON）")
+  }
+  buf.to_string()
+}
+
+///|
+/// Keep delivery distinct from cut validity. Invalid plans cannot attest to
+/// any quantities, regardless of the counts declared in their statistics.
 fn write_svg_preamble(
   buf : StringBuilder,
   canvas_w : Double,
   total_h : Double,
   heading : String,
   overall_valid : Bool,
+  total : Int32,
+  missing : Array[String],
+  scope~ : String = "",
 ) -> Unit {
+  let partial = overall_valid && !missing.is_empty()
+  let delivery = if !overall_valid {
+    "交付未确认"
+  } else if partial {
+    "\{scope}部分交付 \{total - missing.length()}/\{total} 件 · 未完成 \{missing.length()} 件 / PARTIAL"
+  } else {
+    "\{scope}全部交付 \{total}/\{total} 件 / COMPLETE"
+  }
+  let description = if partial {
+    missing_description(missing)
+  } else if overall_valid {
+    "校验通过，\{scope}需求均已满足。"
+  } else {
+    "校验失败，请核对诊断信息。"
+  }
   buf.write_string(
-    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \{fmt2(canvas_w)} \{fmt2(total_h)}\" width=\"\{fmt2(canvas_w)}\" height=\"\{fmt2(total_h)}\" font-family=\"sans-serif\">\n",
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \{fmt2(canvas_w)} \{fmt2(total_h)}\" width=\"\{fmt2(canvas_w)}\" height=\"\{fmt2(total_h)}\" font-family=\"sans-serif\" role=\"img\" aria-labelledby=\"layout-title\" aria-describedby=\"layout-desc\">\n",
+  )
+  buf.write_string(
+    "  <title id=\"layout-title\">\{delivery} · \{escape_xml(heading)}</title>\n  <desc id=\"layout-desc\">\{escape_xml(description)}</desc>\n",
   )
   buf.write_string("  <defs>\n")
   buf.write_string(
@@ -463,12 +511,18 @@ fn write_svg_preamble(
   )
 
   // Top title banner
-  let banner_bg = if overall_valid { "#0f172a" } else { "#7f1d1d" }
+  let banner_bg = if !overall_valid {
+    "#7f1d1d"
+  } else if partial {
+    "#92400e"
+  } else {
+    "#0f172a"
+  }
   buf.write_string(
     "  <rect x=\"0\" y=\"0\" width=\"\{fmt2(canvas_w)}\" height=\"44\" fill=\"\{banner_bg}\"/>\n",
   )
   buf.write_string(
-    "  <text x=\"20\" y=\"28\" font-size=\"16\" font-weight=\"bold\" fill=\"#ffffff\">\{escape_xml(heading)}</text>\n",
+    "  <text x=\"20\" y=\"28\" font-size=\"16\" font-weight=\"bold\" fill=\"#ffffff\">\{delivery}  |  \{escape_xml(truncate_label(heading, 60))}</text>\n",
   )
 
   // Legend row (color + text/pattern)
@@ -526,7 +580,15 @@ pub fn render_single_board_svg(
   } else {
     "PanelSaw [INVALID / 校验失败] — \{title}"
   }
-  write_svg_preamble(out, canvas_w, total_h, heading, rep.is_valid)
+  write_svg_preamble(
+    out,
+    canvas_w,
+    total_h,
+    heading,
+    rep.is_valid,
+    parts.length(),
+    plan.unplaced_part_ids,
+  )
   out.write_string(body_buf.to_string())
   out.write_string("</svg>\n")
   out.to_string()
@@ -581,6 +643,7 @@ pub fn render_multi_board_svg(
       "Board #\{i + 1}: \{sid}",
       y,
       canvas_w,
+      batch_valid=mrep.is_valid,
     )
     y = y + h + 14.0
   }
@@ -592,7 +655,16 @@ pub fn render_multi_board_svg(
   } else {
     "PanelSaw [INVALID / 校验失败] — Batch \{order.batch_id}"
   }
-  write_svg_preamble(out, canvas_w, total_h, heading, mrep.is_valid)
+  write_svg_preamble(
+    out,
+    canvas_w,
+    total_h,
+    heading,
+    mrep.is_valid,
+    order.parts.length(),
+    plan.unplaced_part_ids,
+    scope="本批",
+  )
   out.write_string(body_buf.to_string())
   out.write_string("</svg>\n")
   out.to_string()

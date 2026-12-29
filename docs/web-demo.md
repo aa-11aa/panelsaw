@@ -15,6 +15,13 @@ PanelSaw's browser workbench (`web/`) is a 100% static, zero-framework, zero-CDN
 
 ### Import execution and limits
 
+- Switching modes or samples and returning to the same order restores its unsent fields, including invalid text. Drafts live only on the page. Replacing that order or resetting the demo discards its draft.
+- While a selected file is being read, JSON and SVG downloads are disabled. A later edit or a second file selection takes priority over the pending read. A failed import leaves the previous order in place. Its downloads remain disabled if that order still has unsent edits.
+
+- Editing the order keeps the previous drawing and ledger available for reference. The status changes to “参数已改，待重算” and both downloads stay disabled until a new run. Invalid fields keep downloads disabled. Browsing a stock record, batch or strategy does not submit or discard the edited values.
+- In Case E, changing direction and pressing the run button both submit the displayed P1 width. Try 3000 mm and change direction. The strategies should abort. Reset to 600 mm to restore the example.
+- Use the left and right arrow keys, Home or End to move between mode tabs. Press Enter or Space to activate the focused mode. Arrow keys alone leave the current order untouched.
+
 - A valid local order import uses the current selected cut direction for its protocol/compute preflight and reuses that same full engine result for the immediately following replay/compare render. It does not call the same full planning/comparison op twice for one file.
 - The cached result is tied to the order object, dataset, and cut direction; it is cleared on consumption, mode change, parameter change, direction change, import failure, and a newer file request. A successful result is never reused after its matching conditions change.
 - Raw-byte, UTF-8, BOM, and JSON/kind checks still run before state is committed. A file rejected for encoding, syntax or protocol errors preserves the previous valid result. When the engine accepts an order document and returns an invalid-input or aborted execution report, the workbench displays that current report and refreshes the replay controls, strategy metrics and downloads. Rapid consecutive file selections use a request sequence so an earlier read cannot overwrite a later selection.

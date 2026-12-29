@@ -129,6 +129,14 @@ body {
 .btn-danger { color: var(--red); border-color: #fca5a5; }
 .btn-danger:hover { background: var(--red-bg); }
 .file-btn { display: inline-flex; align-items: center; }
+.file-input {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.file-btn:has(+ input:focus-visible), .mode-tab:focus-visible,
+.flow-card:focus-visible, .panel-body:focus-visible, .dock-content:focus-visible {
+  outline: 3px solid #1d4ed8; outline-offset: -2px;
+}
 
 .form-section {
   border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;
@@ -219,7 +227,9 @@ body {
 .ledger-row > span:last-child { text-align: right; }
 .ledger-row.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; font-weight: 700; }
 
+.flow-card > span { display: block; }
 .flow-card {
+  display: block; width: 100%; font: inherit; color: inherit; text-align: left; overflow-wrap: anywhere;
   border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
   margin-bottom: 8px; background: #fff; cursor: pointer;
 }
