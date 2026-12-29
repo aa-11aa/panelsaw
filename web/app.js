@@ -759,6 +759,12 @@ function renderSingleModeLeft() {
     </div>
   `;
 
+  // A rejected order must keep its original limit until the user corrects it.
+  if (r.max_stages !== 2 && r.max_stages !== 3) {
+    const invalid = new Option(`${r.max_stages}（无效，请选择 2 或 3）`, String(r.max_stages), true, true);
+    invalid.disabled = true;
+    dom.leftBody.querySelector("#in-stages").add(invalid, 0);
+  }
   dom.leftBody.querySelector("#preset-a-3stage").disabled = !state.examples.caseA3;
   dom.leftBody.querySelector("#preset-a-2stage").disabled = !state.examples.caseA2;
   dom.leftBody.querySelector("#preset-a-3stage").addEventListener("click", () => {
@@ -820,6 +826,8 @@ function readSingleFormIntoState() {
   if (!bh.ok) return bh.error;
   const kerf = parseStrictInt32(dom.leftBody.querySelector("#in-kerf").value, "锯缝 kerf", 0, MAX_KERF);
   if (!kerf.ok) return kerf.error;
+  const stages = parseStrictInt32(dom.leftBody.querySelector("#in-stages").value, "最大阶段数", 2, 3);
+  if (!stages.ok) return stages.error;
   const tl = parseStrictInt32(dom.leftBody.querySelector("#in-tl").value, "左修边", 0, MAX_TRIM);
   if (!tl.ok) return tl.error;
   const tr = parseStrictInt32(dom.leftBody.querySelector("#in-tr").value, "右修边", 0, MAX_TRIM);
@@ -849,7 +857,7 @@ function readSingleFormIntoState() {
   o.board.width = bw.value;
   o.board.height = bh.value;
   o.rules.kerf = kerf.value;
-  o.rules.max_stages = Number(dom.leftBody.querySelector("#in-stages").value);
+  o.rules.max_stages = stages.value;
   o.rules.trim_left = tl.value;
   o.rules.trim_right = tr.value;
   o.rules.trim_top = tt.value;

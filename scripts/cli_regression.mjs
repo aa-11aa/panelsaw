@@ -59,6 +59,42 @@ try {
     assert.deepEqual(fs.readdirSync(dir), ["existing"]);
   });
 
+  check("a competing writer cannot replace a completed file without --force", () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "race-"));
+    const target = path.join(dir, "result.json");
+    const args = ["--input", "examples/case_a_3stage_order.json", "--output", target];
+    // Schedule a second CLI after the first has created its temporary file.
+    // Both writers use the real filesystem, including the final publication.
+    const run = `
+      const fs = require("node:fs");
+      const { spawnSync } = require("node:child_process");
+      const open = fs.openSync;
+      fs.openSync = (file, flags, ...rest) => {
+        const fd = open(file, flags, ...rest);
+        if (flags === "wx" && file.endsWith(".tmp")) {
+          fs.openSync = open;
+          const plan = spawnSync(process.execPath, [process.argv[1], "plan", ...process.argv.slice(3)]);
+          if (plan.status !== 0) throw new Error("competing plan failed");
+          process.stdout.write(fs.readFileSync(process.argv.at(-1)));
+        }
+        return fd;
+      };
+      require(process.argv[1]);
+    `;
+    const check = spawnSync(process.execPath, ["-e", run, cliJs, "check", ...args],
+      { cwd: repoRoot, encoding: "utf8" });
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /already exists/);
+    assert.equal(JSON.parse(check.stdout).kind, "single_board_plan");
+    assert.equal(fs.readFileSync(target, "utf8"), check.stdout);
+    const original = sha256File(target);
+    assert.equal(runCli(["check", ...args]).status, 1);
+    assert.equal(sha256File(target), original);
+    assert.equal(runCli(["check", ...args, "--force"]).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(target, "utf8")).kind, "validation_report");
+    assert.deepEqual(fs.readdirSync(dir), ["result.json"]);
+  });
+
   check("an empty invocation shows help, an unknown command is a usage error", () => {
     const empty = runCli([]);
     const help = runCli(["--help"]);

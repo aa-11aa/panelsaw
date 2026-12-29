@@ -27,10 +27,6 @@ extern "js" fn js_utf8_byte_length(s : String) -> Int32 =
   #| (s) => { try { return Buffer.byteLength(s, "utf8"); } catch (_) { return s.length; } }
 
 ///|
-extern "js" fn js_file_exists(path : String) -> Bool =
-  #| (p) => { try { return require("node:fs").existsSync(p); } catch (_) { return false; } }
-
-///|
 extern "js" fn js_same_path(a : String, b : String) -> Bool =
   #| (a, b) => {
   #|   try {
@@ -95,9 +91,13 @@ extern "js" fn js_read_file_text(path : String) -> String =
   #| }
 
 ///|
-/// Atomic write via temporary sibling file + rename so write failure never leaves partial output.
-extern "js" fn js_write_file_text(path : String, content : String) -> String =
-  #| (p, content) => {
+/// Publish a complete sibling file. Only --force may replace a destination.
+extern "js" fn js_write_file_text(
+  path : String,
+  content : String,
+  force : Bool,
+) -> String =
+  #| (p, content, force) => {
   #|   const fs = require("node:fs");
   #|   const pathMod = require("node:path");
   #|   let pending;
@@ -112,8 +112,18 @@ extern "js" fn js_write_file_text(path : String, content : String) -> String =
   #|     } finally {
   #|       fs.closeSync(fd);
   #|     }
-  #|     fs.renameSync(tmp, p);
-  #|     pending = undefined;
+  #|     if (force) {
+  #|       fs.renameSync(tmp, p);
+  #|       pending = undefined;
+  #|     } else {
+  #|       // An existence check followed by rename can overwrite a concurrent writer.
+  #|       try {
+  #|         fs.linkSync(tmp, p);
+  #|       } catch (e) {
+  #|         if (e.code === "EEXIST") return "EXISTS";
+  #|         throw e;
+  #|       }
+  #|     }
   #|     return "OK";
   #|   } catch (e) {
   #|     const code = e && e.code ? String(e.code) : "IO_ERROR";

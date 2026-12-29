@@ -113,12 +113,11 @@ fn write_output_safe(
           )
         }
       }
-      if !force && js_file_exists(out_p) {
-        return Err("Output file already exists (pass --force to overwrite).")
-      }
-      let res = js_write_file_text(out_p, content)
+      let res = js_write_file_text(out_p, content, force)
       if res == "OK" {
         Ok(js_utf8_byte_length(content))
+      } else if res == "EXISTS" {
+        Err("Output file already exists (pass --force to overwrite).")
       } else {
         Err("Failed to write output file (\{res}).")
       }

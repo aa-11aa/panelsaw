@@ -4,6 +4,10 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 ## 0.1.7
 
+- Keep the first completed output when concurrent CLI commands select the same new path. Default file output requires hard-link support. Use stdout when the destination filesystem lacks it. Only an explicit `--force` can replace another output.
+
+- Show an imported invalid stage limit as entered. Replanning waits for the user to choose 2 or 3.
+
 - Browser regression tests now stop when a requested executable is unavailable. With no override, both suites share the same browser discovery logic.
 
 - Reject conflicting fields on cut nodes and inventory events, and nonzero remnant margins under `no_retrim`. Earlier versions silently ignored these values. See [protocol v1](docs/protocol-v1.md#4-enumerations--optional-defaults) for compatible inputs.

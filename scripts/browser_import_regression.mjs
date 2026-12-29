@@ -186,6 +186,50 @@ try {
   await check("missing examples leave local planning available and disable unavailable presets", () =>
     checkMissingExamples({ cdp, baseUrl, examples, sleep, uploadText }));
 
+  await check("replanning never silently replaces an unsupported imported stage limit", async () => {
+    await fresh();
+    const order = JSON.parse(examples.single);
+    order.parts.length = 1;
+    order.rules.max_stages = 1;
+    await uploadText(JSON.stringify(order));
+    const state = () => cdp.ev(`(() => {
+      const plan = window.__PANELSAW_DEBUG__.lastResult.plan.plan;
+      return [document.getElementById("in-stages").value, plan.rules.max_stages,
+        plan.status, document.getElementById("valid-badge").textContent.includes("PASS")];
+    })()`);
+    const imported = await state();
+    await resetCalls();
+    await click("#btn-run-single");
+    const rerun = await state();
+    const calls = (await snapshot()).calls.length;
+    await setSelect("#in-stages", "2");
+    const corrected = await state();
+    assert.deepEqual([imported, rerun, corrected], [
+      ["1", 1, "invalid_input", false],
+      ["1", 1, "invalid_input", false],
+      ["2", 2, "complete", true],
+    ]);
+    assert.equal(calls, 0);
+  });
+
+  await check("unchanged forms retain stage, trim, kerf and rotation constraints", async () => {
+    await fresh();
+    const order = JSON.parse(examples.single);
+    order.parts = [{ id: "R", width: 576, height: 988, allow_rotate: true }];
+    for (const stages of [2, 3]) {
+      order.rules = { max_stages: stages, kerf: 5, trim_left: 5, trim_right: 7, trim_top: 11, trim_bottom: 13 };
+      await uploadText(JSON.stringify(order));
+      const before = await hash();
+      await resetCalls();
+      await click("#btn-run-single");
+      assert.deepEqual((await snapshot()).calls.map(c => c.op), [1]);
+      assert.deepEqual(await hash(), before);
+      const plan = await cdp.ev("window.__PANELSAW_DEBUG__.lastResult.plan.plan");
+      assert.deepEqual(plan.rules, order.rules);
+      assert.equal(plan.tree.nodes[0].rotated, true);
+    }
+  });
+
   await check("multi-board VerticalFirst import uses one op6 and full output matches recomputation", async () => {
     await fresh();
     await uploadText(examples.multi);
