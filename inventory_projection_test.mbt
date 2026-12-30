@@ -708,3 +708,117 @@ test "a small extra leaf cannot pay for other groups' missing parents" {
     verify_slot_axes(batch, valid)
   }
 }
+
+///|
+test "one missing parent can cover siblings at the half-span boundary" {
+  for (w, h) in [(1, 2), (7, 5), (500, 250)] {
+    let pair = [(w, h), (w, h)]
+    check_area_margins(2 * w, 2 * h, pair, true)
+    check_area_margins(2 * w, 2 * h, pair + [(w, h)], false)
+    check_area_margins(2 * w, 2 * h, pair + [(w, h)], true, shared=true)
+    // Each row can contain a leaf and an inner parent one unit wider.
+    check_area_margins(2 * w + 1, 2 * h, pair + pair, true)
+  }
+  check_area_margins(14, 10, [(7, 5), (7, 5), (6, 5)], true)
+}
+
+///|
+fn verify_missing_slots(
+  w : Int32,
+  h : Int32,
+  known : Array[(String, String, Int32, Int32, Bool)],
+  sizes : Array[(Int32, Int32)],
+  valid : Bool,
+) -> Unit raise {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", w, h, "OAK", 18),
+    status: Consumed,
+  }
+  let rows = [root]
+  for i, (id, pid, width, height, consumed) in known {
+    let r = @panelsaw.StockItem::new_remnant(
+      id,
+      root,
+      "B-" + pid,
+      i + 1,
+      width,
+      height,
+    )
+    rows.push({
+      ..r,
+      parent_stock_id: Some(pid),
+      status: if consumed {
+        Consumed
+      } else {
+        Available
+      },
+    })
+  }
+  for i, (width, height) in sizes {
+    let r = @panelsaw.StockItem::new_remnant(
+      "X\{i}",
+      root,
+      "B-P\{i}",
+      1,
+      width,
+      height,
+    )
+    rows.push({ ..r, parent_stock_id: Some("P\{i}"), })
+  }
+  verify_slot_axes(rows, valid)
+}
+
+///|
+test "only eligible slots separate large leaves even with extra stock" {
+  let pair = [(2, 2), (2, 2)]
+  let triple = pair + [(2, 2)]
+  let slots = [("A", "R", 3, 3, true), ("B", "R", 3, 3, true)]
+  let side = [("S", "R", 1, 10, true), ("G", "R", 3, 4, false)]
+  // The extra 1 x 3 fits the side strip, but none of the 2 x 2 do.
+  for extra in [[], [(1, 3)]] {
+    verify_missing_slots(4, 10, slots + side, pair + extra, true)
+    verify_missing_slots(4, 10, slots + side, triple + extra, false)
+  }
+  // Each slot has room for one 2 x 3 parent next to its 1 x 1.
+  let known = slots.copy()
+  for id in ["A", "B"] {
+    known.push(("K-" + id, id, 1, 1, false))
+    verify_missing_slots(6, 3, known, pair, true)
+    verify_missing_slots(6, 3, known, triple, false)
+  }
+  // With widths 3, 4 and 1, only the middle slot can take a pair.
+  let mixed = [
+    ("A", "R", 3, 5, true),
+    ("B", "R", 4, 5, true),
+    ("C", "R", 1, 5, true),
+  ]
+  verify_missing_slots(8, 5, mixed, Array::make(3, (2, 3)), true)
+  verify_missing_slots(8, 5, mixed, Array::make(4, (2, 3)), false)
+  let equal = [("A", "R", 4, 5, true), ("B", "R", 4, 5, true)]
+  verify_missing_slots(8, 5, equal, Array::make(4, (2, 3)), true)
+  // In a wider second slot two 2 x 4 parents can sit side by side.
+  for width in [3, 4] {
+    let hosts = [("A", "R", 3, 5, true), ("B", "R", width, 5, true)]
+    let two = [(2, 3), (2, 3)]
+    verify_missing_slots(3 + width, 5, hosts, two, true)
+    verify_missing_slots(3 + width, 5, hosts, two + [(2, 3)], width == 4)
+  }
+}
+
+///|
+test "both full and residual area bounds apply in eligible slots" {
+  // In two 6 x 6 slots the five leaves require area 65 plus at
+  // least 2 + 2 + 3 + 3. A narrow third slot cannot help at t=3.
+  let hosts = [("A", "R", 6, 6, true), ("B", "R", 6, 6, true)]
+  let side = hosts + [("S", "R", 1, 12, true)]
+  let three = [(3, 5), (3, 5), (3, 5)]
+  let five = three + [(2, 5), (2, 5)]
+  for extra in [[], [(1, 1)]] {
+    verify_missing_slots(7, 12, side, three + extra, true)
+    verify_missing_slots(7, 12, side, five + extra, false)
+  }
+  let direct = hosts +
+    [("S", "R", 1, 12, false), ("K", "A", 1, 1, false), ("L", "B", 1, 1, false)]
+  verify_missing_slots(7, 12, direct, [(3, 5), (3, 5)], true)
+  verify_missing_slots(7, 12, direct, five, false)
+}

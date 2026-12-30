@@ -2440,7 +2440,7 @@ pub fn validate_inventory_integrity(
             match live_capacity {
               Fits if !detached_live.is_empty() &&
                 joint_missing_area_conflict(
-                  live_leaves, detached_live, free_nodes, direct_children,
+                  live_leaves, detached_live, free_nodes, eligible_ancestors,
                 ) =>
                 issues.push(
                   make_batch_issue(
@@ -2448,6 +2448,21 @@ pub fn validate_inventory_integrity(
                     "live leaves and their missing parents fit the residual slots",
                     "insufficient area for distinct missing-parent margins",
                     "The residual slots cannot hold all live leaves and the required parent margins.",
+                    batch_id~,
+                    stock_id=Some(root_id),
+                    board_id=Some(root_id),
+                  ),
+                )
+              Fits if detached_live.length() > 1 &&
+                joint_missing_span_conflict(
+                  live_leaves, eligible_ancestors, free_nodes,
+                ) =>
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "large live remnants fit their eligible slots",
+                    "too many distinct missing parents for the available spans",
+                    "The eligible slots cannot separate all large live remnants and their missing parents.",
                     batch_id~,
                     stock_id=Some(root_id),
                     board_id=Some(root_id),

@@ -276,35 +276,90 @@ fn full_span_slot_conflict(
 }
 
 ///|
-// Each occupied slot needs one innermost parent margin, plus another
-// such margin or a strict outer decrease if no direct child is recorded.
-// Empty slots use their own entries. For any subset of groups, each
-// required margin can be drawn only once (see limitations-and-scope).
+// A group is counted only if one live leaf reaches both half-spans of
+// every eligible slot. At most two distinct missing parents can do this:
+// a parent containing two such leaves must span one axis and exceed half
+// the other, leaving no room for a third. For disjoint parents, one spans
+// more than half an axis, forcing the others into the opposite half-band.
+// A leaf strictly over both halves cannot share with any counted group.
+fn joint_missing_span_conflict(
+  leaves : Array[(StockItem, String?, Int32?)],
+  eligible : Map[String, Array[Int32]],
+  nodes : Array[(StockItem, Int64)],
+) -> Bool {
+  let largest : Map[String, (Int32, Int32)] = Map([])
+  for pid, slots in eligible {
+    let mut w = 0
+    let mut h = 0
+    for slot in slots {
+      w = w.max(nodes[slot].0.width)
+      h = h.max(nodes[slot].0.height)
+    }
+    largest[pid] = (w, h)
+  }
+  // Track only qualifying leaves. Componentwise minima are conservative
+  // lower bounds on every such leaf, even when a group has siblings.
+  let large : Map[String, (Int32, Int32)] = Map([])
+  for (leaf, group, _) in leaves {
+    guard group is Some(pid) else { continue }
+    let (w, h) = largest[pid]
+    if leaf.width >= w - w / 2 && leaf.height >= h - h / 2 {
+      let (x, y) = large.get(pid).unwrap_or((leaf.width, leaf.height))
+      large[pid] = (x.min(leaf.width), y.min(leaf.height))
+    }
+  }
+  // Check the strict subset separately. A smaller item may have an
+  // additional slot that none of the strict groups can actually use.
+  let shareable : Map[Int32, Int32] = Map([])
+  let strict_slots : Map[Int32, Bool] = Map([])
+  let mut strict = 0
+  for pid, (x, y) in large {
+    let (w, h) = largest[pid]
+    let exclusive = x > w / 2 && y > h / 2
+    if exclusive {
+      strict += 1
+    }
+    for slot in eligible[pid] {
+      let node = nodes[slot].0
+      let can_share = x <= node.width / 2 || y <= node.height / 2
+      let n = shareable.get(slot).unwrap_or(0)
+      shareable[slot] = if can_share { n + 1 } else { n }
+      if exclusive {
+        strict_slots[slot] = true
+      }
+    }
+  }
+  // Each group beyond one per slot needs a pair. A pair uses two
+  // nonexclusive groups and one slot where both might share.
+  let mut pair_slots = 0
+  for _, n in shareable {
+    if n >= 2 {
+      pair_slots += 1
+    }
+  }
+  let pairs_needed = large.length() - shareable.length()
+  strict > strict_slots.length() ||
+  pairs_needed > pair_slots ||
+  pairs_needed > (large.length() - strict) / 2
+}
+
+///|
+// At threshold t a group demands min(S, max(0, P - t)). Count only
+// slots eligible for at least one group with positive demand. Each slot
+// must satisfy both the whole-board and the residual margin bounds.
 fn joint_missing_area_conflict(
   leaves : Array[(StockItem, String?, Int32?)],
   totals : Map[String, Int64],
   nodes : Array[(StockItem, Int64)],
-  direct : Map[String, Array[StockItem]],
+  eligible : Map[String, Array[Int32]],
 ) -> Bool {
-  // At threshold t each slot entry v supplies max(0, v - t).
-  let events : Array[(Int64, Int64)] = []
+  // Events store threshold, slope change and one-sided loss of supply.
+  let events : Array[(Int64, Int64, Int64)] = []
+  let until = Array::make(nodes.length(), 0L)
   let mut slack = 0L
-  let mut slope = 0L
-  for (node, room) in nodes {
+  for (_, room) in nodes {
     guard checked_add_i64(slack, room) is Some(sum) else { return false }
     slack = sum
-    if direct.contains(node.id) {
-      events.push((room, 1L))
-      slope -= 1L
-    } else {
-      let strip = node.width.min(node.height).to_int64()
-      if strip <= 0L || strip > room {
-        return false
-      }
-      events.push((strip, 1L))
-      events.push((room - strip, 1L))
-      slope -= 2L
-    }
   }
   // A parent must cover its group's live area S and strictly exceed
   // every descendant. Take the larger lower bound P, never their sum.
@@ -319,21 +374,47 @@ fn joint_missing_area_conflict(
       return true
     }
     slack -= area
-    // The group needs min(S, max(0, P - t)). A tiny unrelated group
-    // must not contribute a negative demand and mask a contradiction.
     let bound = area.max(parent[pid])
-    events.push((bound - area, 1L))
-    events.push((bound, -1L))
+    events.push((bound - area, 1L, 0L))
+    events.push((bound, -1L, 0L))
+    for slot in eligible[pid] {
+      until[slot] = until[slot].max(bound)
+    }
+  }
+  let mut slope = 0L
+  for i, (node, room) in nodes {
+    let stop = until[i]
+    let total = stock_area(node)
+    let strip = node.width.min(node.height).to_int64()
+    if strip <= 0L || total < room {
+      return false
+    }
+    let rest = total - strip
+    // Residual supply is (room-t)+. Ignoring recorded children gives
+    // (strip-t)+ + (rest-t)+. If used < strip, the smaller envelope
+    // has slopes -1, -2, -1 up to used, strip and rest respectively.
+    let mut loss = (room - stop).max(0L)
+    if room > rest {
+      let used = total - room
+      events.push((used.min(stop), -1L, 0L))
+      events.push((strip.min(stop), 1L, 0L))
+      loss = loss.min((strip - stop).max(0L) + (rest - stop).max(0L))
+    }
+    // At stop no eligible group still demands this slot. Cancel all
+    // later slope changes there and remove its remaining supply once.
+    events.push((room.min(rest).min(stop), 1L, loss))
+    slope -= 1L
   }
   events.sort_by(fn(a, b) { a.0.compare(b.0) })
   let mut previous = 0L
-  for (t, change) in events {
+  for (t, change, loss) in events {
     // Supply and demand both decrease linearly between events. Each
     // decrease, and hence their difference, fits the initial capacity.
     slack += slope * (t - previous)
-    if slack < 0L {
+    if slack < loss {
       return true
     }
+    slack -= loss
     slope += change
     previous = t
   }

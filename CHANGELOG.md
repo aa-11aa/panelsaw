@@ -4,7 +4,7 @@ All notable changes to PanelSaw are documented here. This project remains on JSO
 
 ## 0.1.11
 
-- Check the space that distinct missing parents need across residual stock. Reject provable shortages before delivery, including when an unrelated small piece is added.
+- Check missing-parent area margins against eligible slots and count large live remnants by distinct missing parent. For example, two 3 × 5 slots cannot hold three 2 × 3 remnants, even if another slot is available only to smaller pieces.
 - If both existing placements fail, try placing groups with a single eligible slot first. Every group must still fit within the original capacity and eligibility constraints.
 - Add positive and negative inventory tests. The cut planner, search limits and JSON v1 fields remain unchanged. An unresolved history still blocks delivery without proving infeasibility.
 
