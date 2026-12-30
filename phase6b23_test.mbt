@@ -234,10 +234,9 @@ test "phase6b23 inventory: known-root live sum, exact boundary, consumed middle"
     ),
   )
 
-  // A Consumed intermediate (600x500=300000) and its available descendant
-  // (397x500=198500), plus another available 400x500=200000 branch, total
-  // 398500 live descendant area. A naive sum including the consumed middle
-  // would be 698500 > 500000 and falsely reject.
+  // The 600-wide middle and its own child overlap. Two separate missing
+  // parents of widths 601 and 399 can fit exactly. A 400-wide other leaf
+  // instead needs a 401-wide parent inside the middle, leaving 199.
   let r_mid : @panelsaw.StockItem = {
     ..@panelsaw.StockItem::new_remnant("RMID", root, "OLD", 2, 600, 500),
     parent_stock_id: Some("MISSING"),
@@ -250,10 +249,28 @@ test "phase6b23 inventory: known-root live sum, exact boundary, consumed middle"
     ..@panelsaw.StockItem::new_remnant("ROTHER", root, "OLD2", 2, 400, 500),
     parent_stock_id: Some("MISSING2"),
   }
-  let three_gen_live : @panelsaw.Inventory = {
-    items: [root, r_mid, r_child, r_other],
+  for
+    (child, other, valid) in [
+      (397, 400, false),
+      (397, 399, false),
+      (397, 398, true),
+      (199, 400, true),
+      (200, 400, false),
+    ] {
+    let rows = [
+      root,
+      r_mid,
+      { ..r_child, width: child, },
+      { ..r_other, width: other, },
+    ]
+    for items in [rows, rows.rev()] {
+      let issues = @panelsaw.validate_inventory_integrity({ items, })
+      assert_eq(issues.is_empty(), valid)
+      if !valid {
+        assert_true(p623_has_code(issues, ParentChildrenAreaExceeded))
+      }
+    }
   }
-  assert_eq(@panelsaw.validate_inventory_integrity(three_gen_live).length(), 0)
 }
 
 ///|

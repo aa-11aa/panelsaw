@@ -171,9 +171,9 @@ test "joint detached leaves require capacity assignment" {
     status: Consumed,
   }
   let cases : Array[Array[Int32]] = []
-  for a in [200, 250, 300, 400] {
-    for b in [200, 250, 300, 400] {
-      for c in [200, 250, 300, 400] {
+  for a in [200, 249, 250, 300, 400] {
+    for b in [200, 249, 250, 300, 400] {
+      for c in [200, 249, 250, 300, 400] {
         cases.push([a, b, c])
       }
     }
@@ -191,11 +191,13 @@ test "joint detached leaves require capacity assignment" {
       )
       items.push({ ..leaf, parent_stock_id: Some("M\{idx}"), })
     }
-    // Independent two-bin oracle: with three individually fitting rectangles
-    // at least one bin contains two; the remaining item fits the other bin.
-    let expected = widths[0] + widths[1] <= 500 ||
-      widths[0] + widths[2] <= 500 ||
-      widths[1] + widths[2] <= 500
+    // Three full-height leaves in two bins force a pair in one bin.
+    // Separate missing parents each need one extra unit. Nesting still
+    // needs one outside the outer parent plus one inside the inner one.
+    // A fitting pair has a witness with two separate minimal parents.
+    let expected = widths[0] + widths[1] + 2 <= 500 ||
+      widths[0] + widths[2] + 2 <= 500 ||
+      widths[1] + widths[2] + 2 <= 500
     assert_eq(
       @panelsaw.validate_inventory_integrity({ items, }).is_empty(),
       expected,
@@ -338,7 +340,10 @@ test "historical footprints add only provably disjoint stock" {
   }
   let cases : Array[(Int32, Int32, Int32, @panelsaw.StockStatus, Bool)] = [
     (40, 70, 100, Available, false),
-    (40, 60, 100, Available, true),
+    // A cannot contain the wider live B. Parents 41 and 59 fit exactly.
+    (40, 60, 100, Available, false),
+    (40, 59, 100, Available, false),
+    (40, 58, 100, Available, true),
     (80, 70, 100, Available, true),
     (60, 100, 60, Consumed, false),
   ]

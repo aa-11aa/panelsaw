@@ -1,5 +1,5 @@
 ///|
-const CLI_VERSION : String = "panelsaw 0.1.9 (protocol v1)"
+const CLI_VERSION : String = "panelsaw 0.1.10 (protocol v1)"
 
 ///|
 fn cli_help_text() -> String {

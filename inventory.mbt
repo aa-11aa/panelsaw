@@ -226,6 +226,22 @@ fn constructive_history_fits(
 }
 
 ///|
+fn ordered_history_groups(
+  named_groups : Array[(String, Int64, Array[Int32])],
+) -> Array[(Int64, Array[Int32])] {
+  named_groups.sort_by(fn(a, b) {
+    if a.1 != b.1 {
+      b.1.compare(a.1)
+    } else if a.2.length() != b.2.length() {
+      a.2.length().compare(b.2.length())
+    } else {
+      a.0.compare(b.0)
+    }
+  })
+  named_groups.map(fn(entry) { (entry.1, entry.2) })
+}
+
+///|
 fn check_joint_history_capacity(
   groups : Array[(Int64, Array[Int32])],
   capacities : Array[Int64],
@@ -2063,13 +2079,18 @@ pub fn validate_inventory_integrity(
           if active_items.length() > 1 &&
             !active_overflow &&
             active_sum <= stock_area(root) &&
-            StockProjection::new(active_items).bounds(root) is None {
+            StockProjection::new(active_items).live_conflict(
+              root,
+              [],
+              stock_area(root),
+              by_id,
+            ) {
             issues.push(
               make_batch_issue(
                 ParentChildrenAreaExceeded,
                 "all available remnants fit the fixed axes of \{root_id}",
-                "available remnants exceed a shared span of \{root.width} x \{root.height}",
-                "Available stock must be disjoint even when its immediate parents differ.",
+                "available remnants or their required parents exceed a shared span of \{root.width} x \{root.height}",
+                "Available stock must be disjoint and must leave room for its missing parents.",
                 batch_id~,
                 stock_id=Some(root_id),
                 board_id=Some(root_id),
@@ -2311,16 +2332,7 @@ pub fn validate_inventory_integrity(
               (pid, area, eligible_ancestors.get(pid).unwrap_or([])),
             )
           }
-          named_groups.sort_by(fn(a, b) {
-            if a.1 != b.1 {
-              b.1.compare(a.1)
-            } else if a.2.length() != b.2.length() {
-              a.2.length().compare(b.2.length())
-            } else {
-              a.0.compare(b.0)
-            }
-          })
-          let groups = named_groups.map(fn(entry) { (entry.1, entry.2) })
+          let groups = ordered_history_groups(named_groups)
           if !bound_overflow {
             let capacities = free_nodes.map(fn(entry) { entry.1 })
             let consumed : Array[HistoricalFootprint] = []
@@ -2411,6 +2423,32 @@ pub fn validate_inventory_integrity(
                 }
             }
             match live_capacity {
+              Fits if eligible_ancestors.length() > 1 &&
+                (
+                  full_span_slot_conflict(
+                    eligible_ancestors,
+                    free_nodes,
+                    direct_children,
+                    transpose=false,
+                  ) ||
+                  full_span_slot_conflict(
+                    eligible_ancestors,
+                    free_nodes,
+                    direct_children,
+                    transpose=true,
+                  )
+                ) =>
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "full-span groups fit eligible slots with strict parent margins",
+                    "no assignment meets the required span bounds",
+                    "Full-span remnants leave too little room for their missing parents.",
+                    batch_id~,
+                    stock_id=Some(root_id),
+                    board_id=Some(root_id),
+                  ),
+                )
               Fits => ()
               Impossible =>
                 issues.push(
@@ -2466,16 +2504,19 @@ pub fn validate_inventory_integrity(
               (node.id != root_id || !known_children.is_empty()) {
               // Recorded direct children consume separate material. Include
               // them once, never their descendants as additional siblings.
-              for known in direct_children.get(node.id).unwrap_or([]) {
+              let direct = direct_children.get(node.id).unwrap_or([])
+              for known in direct {
                 available.push(known)
               }
               if available.length() > 1 &&
-                StockProjection::new(available).bounds(node) is None {
+                StockProjection::new(available).live_conflict(
+                  node, direct, remaining, by_id,
+                ) {
                 issues.push(
                   make_batch_issue(
                     ParentChildrenAreaExceeded,
                     "forced live remnants fit outside existing children of \{node.id}",
-                    "forced stock exceeds the fixed axes of its connected ancestor",
+                    "forced stock or its required parents exceed the residual space of the connected ancestor",
                     "The available remnants and known direct children cannot share this slot.",
                     batch_id~,
                     stock_id=Some(node.id),

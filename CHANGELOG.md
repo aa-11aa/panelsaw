@@ -2,6 +2,12 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.10
+
+- Check the space needed by missing parent boards together. On a 100 × 100 board, two 50 × 100 live remnants can be direct children of the board. If each names a different missing parent, there is no room for both intermediate cuts. Preflight and replay now report `ParentChildrenAreaExceeded` for this contradiction, even when another leaf is present. The checks also cover groups competing for several recorded boards and minimum area for missing generations.
+- Keep valid histories with nested parents, shared parents or exact fits in a known residual slot. For example, two 49 × 100 strips can each come from a 50 × 100 parent. The check allows zero historical kerf and uses only necessary conditions. It does not reconstruct missing cut trees.
+- Old plans and ledgers using a contradictory inventory may fail revalidation. Restore the actual parent records and recheck the original order. Public API signatures, protocol v1, the planning heuristics and the stage limits are unchanged.
+
 ## 0.1.9
 
 - When the first strip leaves an incomplete plan and the first part fits both ways, try rotating that part once. Keep the second plan only if it delivers every part. Part order, grain restrictions, stage limits, and plan validation still apply.

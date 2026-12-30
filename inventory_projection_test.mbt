@@ -214,3 +214,377 @@ test "constructed cut histories remain valid after removing intermediate records
     }
   }
 }
+
+///|
+test "distinct missing parents need space for separation or nesting" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 100, 100, "OAK", 18),
+    status: Consumed,
+  }
+  fn leaf(
+    id : String,
+    parent : String,
+    width : Int32,
+    height : Int32,
+    node : Int32,
+  ) -> @panelsaw.StockItem {
+    let item = @panelsaw.StockItem::new_remnant(
+      id,
+      root,
+      "FROM-" + parent,
+      node,
+      width,
+      height,
+    )
+    { ..item, parent_stock_id: Some(parent), }
+  }
+  fn check(rows : Array[@panelsaw.StockItem], valid : Bool) -> Unit raise {
+    verify_projection(rows, valid)
+    verify_projection(
+      rows.map(r => { ..r, width: r.height, height: r.width, }),
+      valid,
+    )
+  }
+  let x = leaf("X", "PA", 50, 100, 1)
+  let y = leaf("Y", "PB", 50, 100, 1)
+  for width in [48, 49, 50] {
+    check([root, x, { ..y, width, }], width == 48)
+  }
+  // The short second leaf can grow in height. It still needs space
+  // beside the full-height leaf's wider parent or inside a strict parent.
+  check([root, x, { ..y, height: 99, }], false)
+  check([root, x, { ..y, width: 49, height: 99, }], true)
+  check([root, { ..x, height: 99, }, { ..y, height: 99, }], true)
+  check([root, leaf("X", "R", 50, 100, 1), leaf("Y", "R", 50, 100, 2)], true)
+  // Extra leaves, even siblings, cannot remove a strict span conflict.
+  let small = { ..root, width: 4, height: 4, }
+  let short = leaf("A", "PA", 1, 2, 1)
+  let wide = leaf("B", "PB", 4, 2, 2)
+  check([small, short, wide], false)
+  for parent in ["PC", "PB"] {
+    let extra = leaf("Z", parent, 1, 1, 3)
+    check([root, x, { ..y, height: 99, }, extra], false)
+    check([small, short, wide, extra], false)
+    // A 49 x 100 parent can contain 49 x 99 and a 2 x 1 inner parent.
+    check([root, x, { ..y, width: 49, height: 99, }, extra], true)
+  }
+  // Neither leaf spans this host. Their disjoint parents need 3 x 1
+  // and 3 x 2, while nesting would require a non-strict 3 x 3 parent.
+  // A known direct 1 x 1 leaves only 8 units of residual area.
+  let tiny = { ..root, width: 3, height: 3, }
+  let pair = [tiny, leaf("A", "PA", 2, 1, 1), leaf("B", "PB", 2, 2, 2)]
+  let trio = pair.copy()
+  trio.push(leaf("Z", "PC", 1, 1, 3))
+  for rows in [pair, trio] {
+    check(rows, true)
+    rows.push(leaf("K", "R", 1, 1, 4))
+    check(rows, false)
+  }
+  // Reserve 20 for a known direct child. PA can be 80 and contain
+  // X=40 and PB=40. Only the inner parent needs spare width here.
+  let direct = leaf("K", "R", 20, 100, 1)
+  let a = { ..x, width: 40, }
+  let b = { ..y, width: 39, }
+  check([root, direct, a, b], true)
+  check([root, direct, a, { ..b, width: 40, }], false)
+  check([root, direct, a, leaf("Z", "PA", 40, 100, 2)], true)
+  // Both missing parents must lie inside the consumed 80-wide slot.
+  let slot = { ..direct, width: 80, status: Consumed, }
+  check([root, slot, a, b], false)
+  check([root, slot, { ..a, width: 39, }, b], true)
+}
+
+///|
+test "full-span missing ancestors share slack across generations" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 100, 100, "OAK", 18),
+    status: Consumed,
+  }
+  fn make(
+    parent : @panelsaw.StockItem,
+    id : String,
+    node : Int32,
+    w : Int32,
+  ) -> @panelsaw.StockItem {
+    @panelsaw.StockItem::new_remnant(
+      id,
+      parent,
+      "CUT-" + parent.id,
+      node,
+      w,
+      100,
+    )
+  }
+  let pa = { ..make(root, "PA", 1, 99), status: Consumed, }
+  let pb = { ..make(pa, "PB", 2, 69), status: Consumed, }
+  let pc = { ..make(pb, "PC", 2, 39), status: Consumed, }
+  let x = make(pa, "X", 1, 30)
+  let y = make(pb, "Y", 1, 30)
+  let z = make(pc, "Z", 1, 38)
+  for swap in [false, true] {
+    fn check(items : Array[@panelsaw.StockItem], valid : Bool) -> Unit raise {
+      let rows = if swap {
+        items.map(r => { ..r, width: r.height, height: r.width, })
+      } else {
+        items
+      }
+      verify_projection(rows, valid)
+    }
+    // R -> 99 -> 69 -> 39 leaves only two spare millimetres.
+    for mask in 0..<8 {
+      let items = [root, x, y, z]
+      for i, parent in [pa, pb, pc] {
+        if (mask & (1 << i)) != 0 {
+          items.push(parent)
+        }
+      }
+      check(items, true)
+    }
+    check([root, x, y, { ..z, width: 39, }], false)
+    // PB can be filled by two leaves inside PA, so one spare unit suffices.
+    let other = make(pb, "F", 3, 39)
+    check([root, x, y, other], true)
+    check([root, x, y, { ..other, width: 40, }], false)
+    // Two disjoint 50-wide missing parents can both be filled exactly.
+    check([root, x, make(pa, "L", 3, 20), y, make(pb, "M", 3, 20)], true)
+  }
+}
+
+///|
+fn verify_slot_axes(
+  rows : Array[@panelsaw.StockItem],
+  valid : Bool,
+) -> Unit raise {
+  verify_projection(rows, valid)
+  verify_projection(
+    rows.map(r => { ..r, width: r.height, height: r.width, }),
+    valid,
+  )
+}
+
+///|
+fn check_slot_groups(
+  heights : Array[Int32],
+  widths : Array[Int32],
+  valid : Bool,
+  siblings~ : Bool = false,
+  occupied~ : Bool = false,
+) -> Unit raise {
+  let mut total = 0
+  for h in heights {
+    total += h
+  }
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 100, total, "OAK", 18),
+    status: Consumed,
+  }
+  let rows = [root]
+  for i, h in heights {
+    let slot = @panelsaw.StockItem::new_remnant(
+      "E\{i}",
+      root,
+      "ROOT",
+      i + 1,
+      100,
+      h,
+    )
+    rows.push({ ..slot, status: Consumed, })
+    if occupied {
+      let k = @panelsaw.StockItem::new_remnant(
+        "K\{i}",
+        slot,
+        "EDGE",
+        1,
+        20,
+        100,
+      )
+      rows.push({ ..k, status: Scrapped, })
+    }
+  }
+  for i, w in widths {
+    let group = if siblings { i / 2 } else { i }
+    let leaf = @panelsaw.StockItem::new_remnant(
+      "L\{i}",
+      root,
+      "CUT\{group}",
+      i + 1,
+      w,
+      100,
+    )
+    rows.push({ ..leaf, parent_stock_id: Some("M\{group}"), })
+  }
+  verify_slot_axes(rows, valid)
+}
+
+///|
+test "full-span groups compete for slack in any eligible slot" {
+  let two = [100, 100]
+  check_slot_groups(two, [50, 50, 50, 50], false)
+  check_slot_groups(two, [50, 50, 49, 49], false)
+  check_slot_groups(two, [49, 49, 49, 49], true)
+  check_slot_groups(two, [51, 51, 47, 47], true)
+  check_slot_groups(two, [50, 50, 48, 48], true)
+  check_slot_groups([100, 100, 100], [50, 50, 50, 49, 49, 49], false)
+  check_slot_groups([100, 100, 100], [50, 50, 50, 48, 48, 48], true)
+  // Each slot admits two filled 50-wide parents or a 99 -> 69 -> 39 chain.
+  check_slot_groups(two, [25, 25, 25, 25, 25, 25, 25, 25], true, siblings=true)
+  check_slot_groups(two, [30, 30, 38, 30, 30, 38], true)
+  // Two 50 x 100 leaves can grow vertically in the taller slot.
+  check_slot_groups([100, 101], [50, 50, 49, 49], true)
+  // A known direct strip already pays for the outer strict decrease.
+  check_slot_groups(two, [40, 40, 40, 40], false, occupied=true)
+  check_slot_groups(two, [40, 40, 39, 39], true, occupied=true)
+}
+
+///|
+fn check_detached_carrier(
+  w : Int32,
+  c : Int32,
+  x : Int32,
+  y : Int32,
+  valid : Bool,
+  edge~ : Bool = false,
+) -> Unit raise {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", w, 37, "OAK", 18),
+    status: Consumed,
+  }
+  let carrier = {
+    ..@panelsaw.StockItem::new_remnant("C", root, "A", 1, c, 37),
+    status: Consumed,
+    parent_stock_id: Some("Mid"),
+  }
+  let rows = [
+    root,
+    carrier,
+    @panelsaw.StockItem::new_remnant("X", carrier, "B", 1, x, 37),
+    {
+      ..@panelsaw.StockItem::new_remnant("Y", root, "D", 1, y, 37),
+      parent_stock_id: Some("M1"),
+    },
+  ]
+  if edge {
+    rows.push({
+      ..@panelsaw.StockItem::new_remnant("K", root, "EDGE", 1, 1, 37),
+      status: Scrapped,
+    })
+  }
+  verify_slot_axes(rows, valid)
+}
+
+///|
+test "a consumed full-span item is counted only if it cannot carry another group" {
+  check_detached_carrier(100, 50, 49, 49, false)
+  check_detached_carrier(100, 50, 49, 48, true)
+  check_detached_carrier(101, 50, 49, 49, true, edge=true)
+  check_detached_carrier(100, 70, 69, 29, false)
+  check_detached_carrier(100, 70, 69, 28, true)
+  // C can carry X and a 49-wide inner parent for Y.
+  check_detached_carrier(52, 50, 1, 48, true)
+}
+
+///|
+fn check_area_margins(
+  w : Int32,
+  h : Int32,
+  parts : Array[(Int32, Int32)],
+  valid : Bool,
+  shared~ : Bool = false,
+  edge~ : Bool = false,
+) -> Unit raise {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", w, h, "OAK", 18),
+    status: Consumed,
+  }
+  let rows = [root]
+  for i, size in parts {
+    let group = if shared { i / 2 } else { i }
+    let leaf = @panelsaw.StockItem::new_remnant(
+      "L\{i}",
+      root,
+      "CUT\{group}",
+      i + 1,
+      size.0,
+      size.1,
+    )
+    rows.push({ ..leaf, parent_stock_id: Some("M\{group}"), })
+  }
+  if edge {
+    rows.push({
+      ..@panelsaw.StockItem::new_remnant("K", root, "EDGE", 1, 3, 1),
+      status: Scrapped,
+    })
+  }
+  verify_slot_axes(rows, valid)
+}
+
+///|
+test "two smallest missing-parent area margins are shared across generations" {
+  let cells = Array::make(4, (1, 1))
+  check_area_margins(2, 2, cells, false)
+  check_area_margins(2, 2, cells, true, shared=true)
+  check_area_margins(2, 2, Array::make(3, (1, 1)), false)
+  check_area_margins(2, 2, Array::make(3, (1, 1)), true, shared=true)
+  check_area_margins(2, 2, Array::make(2, (1, 1)), true)
+  check_area_margins(3, 2, Array::make(2, (1, 1)), true, edge=true)
+  check_area_margins(5, 5, [(2, 3), (2, 3), (3, 2), (3, 2)], false)
+  let panels = Array::make(4, (500, 250))
+  check_area_margins(1000, 500, panels, false)
+  check_area_margins(1000, 500, panels, true, shared=true)
+  // Two 1001 x 250 parents, each with a 501 x 250 inner parent.
+  check_area_margins(1001, 500, panels, true)
+}
+
+///|
+test "a missing inner parent needs one more unit than its full-span leaf" {
+  for copies in [1, 2] {
+    let root = {
+      ..@panelsaw.StockItem::new_board("R", 100, 29 * copies, "OAK", 18),
+      status: Consumed,
+    }
+    fn row(
+      id : String,
+      pid : String,
+      n : Int32,
+      w : Int32,
+      h : Int32,
+    ) -> @panelsaw.StockItem {
+      let r = @panelsaw.StockItem::new_remnant(id, root, "CUT-" + pid, n, w, h)
+      { ..r, parent_stock_id: Some(pid), }
+    }
+    for x in [20, 23, 24] {
+      let rows = [root]
+      for i in 1..<=copies {
+        if copies == 2 {
+          rows.push({ ..row("E\{i}", "R", i, 100, 29), status: Consumed, })
+        }
+        rows.push({ ..row("D\{i}", "H\{i}", 1, 65, 29), status: Consumed, })
+        rows.push(row("X\{i}", "D\{i}", 1, x, 29))
+        rows.push(row("Y\{i}", "M\{i}", 1, 41, 29))
+      }
+      // D and Y cannot be side by side. M must be at least 42 wide.
+      verify_slot_axes(rows, x <= 23)
+      if copies == 1 {
+        for height in [1, 29] {
+          let more = rows.copy()
+          more.push(row("Z", "P", 1, 1, height))
+          verify_slot_axes(more, x <= 23)
+        }
+      }
+    }
+    if copies == 1 {
+      // D and its 34-wide sibling can fill H. Ignore that sibling but
+      // keep a tied 34-wide leaf from a different parent.
+      let d = { ..row("D", "H", 1, 65, 29), status: Consumed, }
+      let y = row("Y", "H", 2, 34, 29)
+      let u = row("U", "M", 1, 1, 29)
+      verify_slot_axes([root, d, y, u, row("X", "D", 1, 63, 29)], true)
+      for x in [30, 31] {
+        verify_slot_axes(
+          [root, d, y, u, row("Z", "M", 2, 34, 29), row("X", "D", 1, x, 29)],
+          x == 30,
+        )
+      }
+    }
+  }
+}

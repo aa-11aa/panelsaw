@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.9`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.10`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.9`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.10`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -20,6 +20,8 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 - **Protocol v1, CLI, Static SVG & Wasm Web Workbench**: Strict JSON Protocol v1 (`protocol/`), step-by-step replay (`replay/`), offline SVG renderer (`render/`), Node.js CLI (`cmd/panelsaw/`), and standard linear-memory Wasm browser bridge (`web_bridge/` + `web/`).
 
 ## Check a result
+
+**Missing intermediate cuts.** A 100 × 100 board can produce two 50 × 100 strips directly. If each strip instead names a different missing parent below that board, neither separate nor nested parents fit. Version 0.1.10 rejects that history. Two 49 × 100 strips can still come from separate 50 × 100 parents. Supply the original records when a historical plan no longer validates. See [the scope of inventory checks](docs/limitations-and-scope.md#7-历史库存的真实性边界).
 
 Open the [workbench](https://aa-11aa.github.io/panelsaw/) and replay all six cuts of the three-stage sample. The three finished parts use 526100 mm². Add 9240 mm² of kerf loss and 64660 mm² of remnants to recover the original 600000 mm². The [command-line walkthrough](README.md) also shows a plan that fails at cut 3.
 
@@ -37,17 +39,17 @@ Editing dimensions leaves the previous drawing on screen for comparison. Run the
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.9`)
+### Option A: Versioned Module Dependency (`0.1.10`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.9
+moon add aa-11aa/panelsaw@0.1.10
 ```
 
-To pin version 0.1.9 in `moon.mod`:
+To pin version 0.1.10 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.9" }
+import { "aa-11aa/panelsaw@0.1.10" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -63,10 +65,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.9" }
+import { "aa-11aa/panelsaw@0.1.10" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.9` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.10` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```

@@ -104,3 +104,327 @@ fn missing_parent_fits(
     fits(w, h)
   }
 }
+
+///|
+// Two distinct missing parents either separate, or one contains the other.
+// In the nested case the outer available leaf and the inner parent separate
+// inside a box strictly smaller than the host. Extra unrecorded cuts can
+// only increase these lower bounds.
+fn missing_pair_fits(
+  a : StockItem,
+  b : StockItem,
+  host : StockItem,
+  remaining : Int64,
+) -> Bool {
+  let growth = [(0, 0), (1, 0), (0, 1)]
+  for (ax, ay) in growth {
+    for (bx, by) in growth {
+      let expanded = ax + ay + bx + by
+      if expanded == 0 {
+        continue
+      }
+      let aw = a.width + ax
+      let ah = a.height + ay
+      let bw = b.width + bx
+      let bh = b.height + by
+      let boxes = [(aw + bw, ah.max(bh)), (aw.max(bw), ah + bh)]
+      for (width, height) in boxes {
+        if width > host.width || height > host.height {
+          continue
+        }
+        if expanded == 2 {
+          // Disjoint parents may fill the entire host.
+          if aw.to_int64() * ah.to_int64() + bw.to_int64() * bh.to_int64() <=
+            remaining {
+            return true
+          }
+        } else if (width < host.width || height < host.height) &&
+          width.to_int64() * height.to_int64() <= remaining {
+          return true
+        }
+      }
+    }
+  }
+  false
+}
+
+///|
+// The union of full-height parents must avoid every recorded direct
+// child, and can occupy at most the remaining area divided by height.
+fn full_span_room(
+  host : StockItem,
+  known : Array[StockItem],
+  remaining : Int64,
+  transpose~ : Bool,
+) -> Int64 {
+  let along = fn(r : StockItem) { if transpose { r.height } else { r.width } }
+  let span = if transpose { host.width } else { host.height }
+  if span <= 0 {
+    return 0L
+  }
+  let mut room = along(host).to_int64().min(remaining / span.to_int64())
+  for child in known {
+    room = room.min(along(host).to_int64() - along(child).to_int64())
+  }
+  room
+}
+
+///|
+// Charge a group only for direct children spanning every eligible slot.
+// Real placements induce a feasible assignment on each axis independently.
+fn full_span_slot_conflict(
+  eligible : Map[String, Array[Int32]],
+  nodes : Array[(StockItem, Int64)],
+  direct : Map[String, Array[StockItem]],
+  transpose~ : Bool,
+) -> Bool {
+  let along = fn(r : StockItem) { if transpose { r.height } else { r.width } }
+  let across = fn(r : StockItem) { if transpose { r.width } else { r.height } }
+  let selected : Array[(String, Array[StockItem])] = []
+  let smallest : Map[Int32, Int32] = Map([])
+  // Each forced slot needs the two widest live leaves from distinct
+  // parent groups so a carrier never competes with its own sibling.
+  let widest = Array::make(nodes.length(), ("", 0L, 0L))
+  for pid, slots in eligible {
+    if slots.is_empty() {
+      continue
+    }
+    let span = across(nodes[slots[0]].0)
+    if span <= 0 || slots.any(i => across(nodes[i].0) != span) {
+      continue
+    }
+    let rows = direct[pid].filter(fn(r) {
+      r.status != Scrapped && across(r) == span && along(r) > 0
+    })
+    if !rows.is_empty() {
+      selected.push((pid, rows))
+      let mut live = 0L
+      for row in rows {
+        if row.status == Available {
+          live = live.max(along(row).to_int64())
+        }
+        smallest[span] = smallest
+          .get(span)
+          .unwrap_or(MAX_DIMENSION)
+          .min(along(row))
+      }
+      if live > 0L && slots is [slot] {
+        let (leader, first, second) = widest[slot]
+        widest[slot] = if live > first {
+          (pid, live, first)
+        } else {
+          (leader, first, second.max(live))
+        }
+      }
+    }
+  }
+  if selected.length() < 2 {
+    return false
+  }
+  let capacities = nodes.map(fn(entry) {
+    let (node, remaining) = entry
+    let known = direct.get(node.id).unwrap_or([])
+    let room = full_span_room(node, known, remaining, transpose~)
+    let reserve = if known.is_empty() { 2L } else { 1L }
+    (room - reserve).max(0L)
+  })
+  let jobs : Array[(String, Int64, Array[Int32])] = []
+  for (pid, rows) in selected {
+    let mut count = 0
+    let mut weight = 0L
+    for row in rows {
+      if row.status == Consumed {
+        let width = along(row).to_int64()
+        let mut used = 0L
+        for child in direct.get(row.id).unwrap_or([]) {
+          if child.status == Available && across(child) == across(row) {
+            used += along(child).to_int64()
+          }
+        }
+        // An inner parent is strictly narrower than this carrier and
+        // disjoint from its known live children. It must exceed its leaf.
+        let inner = width - used.max(1L)
+        if eligible[pid] is [slot] {
+          let (leader, first, second) = widest[slot]
+          let other = if pid == leader { second } else { first }
+          // Only a forced pair can fail both nesting and separation here.
+          if other > 0L && inner <= other && width + other > capacities[slot] {
+            return true
+          }
+        }
+        if inner > smallest[across(row)].to_int64() {
+          continue
+        }
+      }
+      count += 1
+      weight += along(row).to_int64()
+    }
+    if count > 0 {
+      // S + max(0, c - M) <= room implies S - M <= room - c.
+      // Discount once per multi-leaf group, never once per ancestor.
+      jobs.push(
+        (pid, if count > 1 { weight - 1L } else { weight }, eligible[pid]),
+      )
+    }
+  }
+  if jobs.length() < 2 {
+    return false
+  }
+  // This additional necessary test never rejects on search exhaustion.
+  check_joint_history_capacity(ordered_history_groups(jobs), capacities)
+  is Impossible
+}
+
+///|
+// Two innermost parents need disjoint margins. With only one, the
+// outermost parent must also shrink from the host, costing at least its
+// short side. A known direct child may already pay that outer margin.
+fn missing_area_conflict(
+  leaves : Array[StockItem],
+  host : StockItem,
+  remaining : Int64,
+  outside_paid~ : Bool,
+) -> Bool {
+  let margins : Map[String, Int32] = Map([])
+  let mut free = remaining
+  for leaf in leaves {
+    guard leaf.parent_stock_id is Some(pid) else { continue }
+    free -= stock_area(leaf)
+    if free < 0L {
+      return true
+    }
+    margins[pid] = if margins.contains(pid) {
+      0
+    } else {
+      leaf.width.min(leaf.height)
+    }
+  }
+  let mut first = host.width.min(host.height)
+  let mut second = first
+  for _, margin in margins {
+    if margin < first {
+      second = first
+      first = margin
+    } else {
+      second = second.min(margin)
+    }
+  }
+  free < first.to_int64() + (if outside_paid { 0L } else { second.to_int64() })
+}
+
+///|
+// A full-height leaf forces every ancestor here to be full-height too.
+// One outermost missing parent leaves a strip outside it; multiple outer
+// branches have at least two innermost parents. An innermost parent needs
+// a spare strip unless several selected leaves can fill it. A known direct
+// child can already account for the outside strip. Never charge per level.
+fn full_span_conflict(
+  ordered : Array[StockItem],
+  leaves : Array[StockItem],
+  host : StockItem,
+  known : Array[StockItem],
+  remaining : Int64,
+  transpose~ : Bool,
+) -> Bool {
+  let along = fn(r : StockItem) { if transpose { r.height } else { r.width } }
+  let across = fn(r : StockItem) { if transpose { r.width } else { r.height } }
+  let span = across(host)
+  let mut extra = if known.is_empty() { 2L } else { 1L }
+  let mut total = 0L
+  let counts : Map[String, Int32] = Map([])
+  for leaf in leaves {
+    if across(leaf) != span {
+      continue
+    }
+    guard leaf.parent_stock_id is Some(pid) else { continue }
+    // The widest other row is either inside this strict parent or
+    // outside it, beside a parent strictly wider than this leaf.
+    let other = if ordered[0].id == leaf.id { ordered[1] } else { ordered[0] }
+    if along(leaf) + along(other) >= along(host) {
+      return true
+    }
+    total += along(leaf).to_int64()
+    let n = counts.get(pid).unwrap_or(0)
+    if n == 1 && extra > 0L {
+      extra -= 1L
+    }
+    counts[pid] = n + 1
+  }
+  if total == 0L {
+    return false
+  }
+  total + extra > full_span_room(host, known, remaining, transpose~)
+}
+
+///|
+// Rows here are mutually disjoint. Count missing edges only at live
+// leaves, on the whole root or in a uniquely forced residual slot.
+fn StockProjection::live_conflict(
+  self : StockProjection,
+  host : StockItem,
+  known : Array[StockItem],
+  remaining : Int64,
+  by_id : Map[String, StockItem],
+) -> Bool {
+  if self.bounds(host) is None {
+    return true
+  }
+  guard self.by_width.length() >= 2 &&
+    host.width <= MAX_DIMENSION &&
+    host.height <= MAX_DIMENSION else {
+    return false
+  }
+  let leaves = self.by_width.filter(fn(row) {
+    row.status == Available &&
+    row.parent_stock_id is Some(pid) &&
+    !by_id.contains(pid)
+  })
+  if leaves.is_empty() {
+    return false
+  }
+  if missing_area_conflict(
+      leaves,
+      host,
+      remaining,
+      outside_paid=!known.is_empty(),
+    ) ||
+    full_span_conflict(
+      self.by_width,
+      leaves,
+      host,
+      known,
+      remaining,
+      transpose=false,
+    ) ||
+    full_span_conflict(
+      self.by_height,
+      leaves,
+      host,
+      known,
+      remaining,
+      transpose=true,
+    ) {
+    return true
+  }
+  // For any separated pair with distinct missing parents, grow each
+  // leaf perpendicular to the separation axis. Full-span leaves instead
+  // need one unit each along that axis, guaranteed by the checks above.
+  if known.is_empty() {
+    return false
+  }
+  // A one-unit expansion at most doubles the area. Only pairs with
+  // a leaf above one quarter of the slot can fail the residual area
+  // check. There are at most three such leaves, regardless of row count.
+  for a in leaves {
+    if stock_area(a) <= remaining / 4L {
+      continue
+    }
+    for b in leaves {
+      if a.parent_stock_id != b.parent_stock_id &&
+        !missing_pair_fits(a, b, host, remaining) {
+        return true
+      }
+    }
+  }
+  false
+}
