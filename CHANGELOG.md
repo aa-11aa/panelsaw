@@ -2,6 +2,11 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.12
+
+- Retry a partial layout with two equal strips when all pieces have the strip width and rotation is disabled. Check the two groups together, including the last kerf on each strip. Use the new assignment only if every piece fits. Stop after 65,536 sum transitions and retain the original plan if the search is inconclusive.
+- Test both cutting directions, trim offsets, exact fits, unusable end gaps and fallback behavior. Public interfaces and the independent validator are unchanged.
+
 ## 0.1.11
 
 - Check missing-parent area margins against eligible slots and count large live remnants by distinct missing parent. For example, two 3 × 5 slots cannot hold three 2 × 3 remnants, even if another slot is available only to smaller pieces.

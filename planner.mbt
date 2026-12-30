@@ -47,6 +47,28 @@ priv struct PlannedStrip {
 }
 
 ///|
+fn PlannedStrip::place(
+  self : PlannedStrip,
+  id : String,
+  orientation : (Int32, Int32, Bool),
+  kerf : Int32,
+) -> Unit {
+  let (primary, secondary, rotated) = orientation
+  self.cells.push({
+    part_id: id,
+    rotated,
+    primary_span: primary,
+    secondary_span: secondary,
+    node_id: -1,
+  })
+  self.remaining_secondary = remaining_after_fit(
+    secondary,
+    self.remaining_secondary,
+    kerf,
+  )
+}
+
+///|
 /// Sort a copy of parts deterministically for Strategy A (VerticalFirst):
 /// width descending, then height descending, then id ascending.
 fn sort_parts_vertical_first(parts : Array[Part]) -> Array[Part] {
@@ -287,14 +309,96 @@ fn try_trimmed_placement(
     }
   }
   guard best is Some((strip, primary, secondary, rotated)) else { return false }
-  strip.cells.push({
-    part_id,
-    rotated,
-    primary_span: primary,
-    secondary_span: secondary,
-    node_id: -1,
-  })
-  strip.remaining_secondary = best_remaining
+  strip.place(part_id, (primary, secondary, rotated), kerf)
+  true
+}
+
+///|
+/// A strip holding n pieces uses n-1 internal kerfs. Charge one kerf to
+/// each piece, then remove the last one when checking a strip's outside cut.
+/// Keeping the first piece on the left removes symmetric assignments.
+fn split_fixed_spans(
+  lengths : Array[Int32],
+  room : Int32,
+  kerf : Int32,
+) -> Array[Bool]? {
+  let capacity = room + kerf
+  let mut total = 0
+  for span in lengths {
+    total += span + kerf
+    // The running sum is bounded by three validated dimensions plus kerfs.
+    if span > room || total > 2 * capacity {
+      return None
+    }
+  }
+  let reachable = [0]
+  let last : Map[Int32, Int32] = Map([])
+  let mut budget = 65_536
+  for i in 1..<lengths.length() {
+    let cost = lengths[i] + kerf
+    // Only extend sums from earlier pieces. Each predecessor is written once.
+    for j = reachable.length() - 1; j >= 0; j = j - 1 {
+      if budget == 0 {
+        return None
+      }
+      budget -= 1
+      let right = reachable[j] + cost
+      if right > capacity || last.contains(right) {
+        continue
+      }
+      last[right] = i
+      if can_fit_span(right - kerf, room, kerf) &&
+        can_fit_span(total - right - kerf, room, kerf) {
+        let selected = Array::make(lengths.length(), false)
+        let mut rest = right
+        while rest > 0 {
+          let item = last[rest]
+          selected[item] = true
+          rest -= lengths[item] + kerf
+        }
+        return Some(selected)
+      }
+      reachable.push(right)
+    }
+  }
+  None
+}
+
+///|
+/// Reassign only when a complete split is known. A failed search leaves
+/// the original placements and the order of outstanding IDs untouched.
+fn repack_pair(
+  strips : Array[PlannedStrip],
+  parts : Array[Part],
+  strategy : PlanStrategy,
+  room : Int32,
+  kerf : Int32,
+) -> Bool {
+  guard strips is [a, b] && a.primary_span == b.primary_span else {
+    return false
+  }
+  let lengths = []
+  for part in parts {
+    let (width, length) = match strategy {
+      VerticalFirst => (part.width, part.height)
+      HorizontalFirst => (part.height, part.width)
+    }
+    if part.allow_rotate || width != a.primary_span {
+      return false
+    }
+    lengths.push(length)
+  }
+  guard split_fixed_spans(lengths, room, kerf) is Some(right) else {
+    return false
+  }
+  for strip in strips {
+    strip.cells.clear()
+    strip.remaining_secondary = room
+  }
+  for i, part in parts {
+    let strip = if right[i] { b } else { a }
+    strip.place(part.id, (strip.primary_span, lengths[i], false), kerf)
+  }
   true
 }
 
@@ -434,20 +538,8 @@ fn plan_sorted(
 
     if best_exact_strip >= 0 {
       match best_exact_cand {
-        Some((p_span, s_span, rot)) => {
-          let strip = strips[best_exact_strip]
-          strip.cells.push({
-            part_id: part.id,
-            rotated: rot,
-            primary_span: p_span,
-            secondary_span: s_span,
-            node_id: -1,
-          })
-          strip.remaining_secondary = remaining_after_fit(
-            s_span,
-            strip.remaining_secondary,
-            kerf,
-          )
+        Some(orientation) => {
+          strips[best_exact_strip].place(part.id, orientation, kerf)
           placed_count = placed_count + 1
           continue
         }
@@ -464,25 +556,17 @@ fn plan_sorted(
     // 3. Otherwise, open a new Stage-1 strip from remaining board primary span.
     let mut opened = false
     for cand in cands {
-      let (p_span, s_span, rot) = cand
+      let (p_span, s_span, _) = cand
       if can_fit_span(p_span, remaining_primary, kerf) &&
         can_fit_span(s_span, board_secondary, kerf) {
-        let cell : PlannedCell = {
-          part_id: part.id,
-          rotated: rot,
-          primary_span: p_span,
-          secondary_span: s_span,
-          node_id: -1,
-        }
         let strip : PlannedStrip = {
           primary_span: p_span,
-          remaining_secondary: remaining_after_fit(
-            s_span, board_secondary, kerf,
-          ),
-          cells: [cell],
+          remaining_secondary: board_secondary,
+          cells: [],
           node_id: -1,
           rect: usable,
         }
+        strip.place(part.id, cand, kerf)
         strips.push(strip)
         remaining_primary = remaining_after_fit(p_span, remaining_primary, kerf)
         placed_count = placed_count + 1
@@ -512,6 +596,11 @@ fn plan_sorted(
     }
   }
 
+  if !unplaced.is_empty() &&
+    repack_pair(strips, sorted_parts, strategy, board_secondary, kerf) {
+    placed_count = sorted_parts.length()
+    unplaced.clear()
+  }
   let b_area = board_area(board)
   let u_area = rect_area(usable)
   let t_loss = compute_trim_loss(board, usable)

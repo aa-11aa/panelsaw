@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.11`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.12`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.11`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.12`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -21,7 +21,9 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Check a result
 
-**A shared capacity check.** Consider a 2 × 4 board cut into two 2 × 2 pieces. Five available 1 × 1 offcuts each naming a distinct missing parent cannot fit. Each parent would need at least two cells and would have no room for another such parent alongside its own offcut. Four 1 × 2 parents with one offcut each do fit. Version 0.1.11 checks this constraint before planning.
+**Two equal strips.** On a 403 × 997 mm board with 3 mm kerf, six fixed 200 mm wide parts fit in two strips. Lengths 597, 197 and 197 fill one strip. Lengths 497, 297 and 197 fill the other. If a partial plan already has two equal strips and every part has that width with rotation disabled, the planner tries up to 65,536 sum transitions. It replaces the original plan only when all parts fit. Run `moon test --target js --frozen -j 1 paired_strips_test.mbt` to check both directions and the kerf boundaries.
+
+**A shared capacity check.** Consider a 2 × 4 board cut into two 2 × 2 pieces. Five available 1 × 1 offcuts each naming a distinct missing parent cannot fit. Each parent would need at least two cells and would have no room for another such parent alongside its own offcut. Four 1 × 2 parents with one offcut each do fit. This check has run before planning since 0.1.11.
 
 **Missing intermediate cuts.** A 100 × 100 board can produce two 50 × 100 strips directly. If each strip instead names a different missing parent below that board, neither separate nor nested parents fit. PanelSaw has rejected that history since version 0.1.10. Two 49 × 100 strips can still come from separate 50 × 100 parents. Supply the original records when a historical plan no longer validates. See [the scope of inventory checks](docs/limitations-and-scope.md#7-历史库存的真实性边界).
 
@@ -41,17 +43,17 @@ Editing dimensions leaves the previous drawing on screen for comparison. Run the
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.11`)
+### Option A: Versioned Module Dependency (`0.1.12`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.11
+moon add aa-11aa/panelsaw@0.1.12
 ```
 
-To pin version 0.1.11 in `moon.mod`:
+To pin version 0.1.12 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.11" }
+import { "aa-11aa/panelsaw@0.1.12" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -67,10 +69,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.11" }
+import { "aa-11aa/panelsaw@0.1.12" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.11` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.12` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```
