@@ -276,6 +276,71 @@ fn full_span_slot_conflict(
 }
 
 ///|
+// Each occupied slot needs one innermost parent margin, plus another
+// such margin or a strict outer decrease if no direct child is recorded.
+// Empty slots use their own entries. For any subset of groups, each
+// required margin can be drawn only once (see limitations-and-scope).
+fn joint_missing_area_conflict(
+  leaves : Array[(StockItem, String?, Int32?)],
+  totals : Map[String, Int64],
+  nodes : Array[(StockItem, Int64)],
+  direct : Map[String, Array[StockItem]],
+) -> Bool {
+  // At threshold t each slot entry v supplies max(0, v - t).
+  let events : Array[(Int64, Int64)] = []
+  let mut slack = 0L
+  let mut slope = 0L
+  for (node, room) in nodes {
+    guard checked_add_i64(slack, room) is Some(sum) else { return false }
+    slack = sum
+    if direct.contains(node.id) {
+      events.push((room, 1L))
+      slope -= 1L
+    } else {
+      let strip = node.width.min(node.height).to_int64()
+      if strip <= 0L || strip > room {
+        return false
+      }
+      events.push((strip, 1L))
+      events.push((room - strip, 1L))
+      slope -= 2L
+    }
+  }
+  // A parent must cover its group's live area S and strictly exceed
+  // every descendant. Take the larger lower bound P, never their sum.
+  let parent : Map[String, Int64] = Map([])
+  for (leaf, group, _) in leaves {
+    guard group is Some(pid) else { continue }
+    let area = stock_area(leaf) + leaf.width.min(leaf.height).to_int64()
+    parent[pid] = parent.get(pid).unwrap_or(0L).max(area)
+  }
+  for pid, area in totals {
+    if area > slack {
+      return true
+    }
+    slack -= area
+    // The group needs min(S, max(0, P - t)). A tiny unrelated group
+    // must not contribute a negative demand and mask a contradiction.
+    let bound = area.max(parent[pid])
+    events.push((bound - area, 1L))
+    events.push((bound, -1L))
+  }
+  events.sort_by(fn(a, b) { a.0.compare(b.0) })
+  let mut previous = 0L
+  for (t, change) in events {
+    // Supply and demand both decrease linearly between events. Each
+    // decrease, and hence their difference, fits the initial capacity.
+    slack += slope * (t - previous)
+    if slack < 0L {
+      return true
+    }
+    slope += change
+    previous = t
+  }
+  false
+}
+
+///|
 // Two innermost parents need disjoint margins. With only one, the
 // outermost parent must also shrink from the host, costing at least its
 // short side. A known direct child may already pay that outer margin.

@@ -2,6 +2,12 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.11
+
+- Check the space that distinct missing parents need across residual stock. Reject provable shortages before delivery, including when an unrelated small piece is added.
+- If both existing placements fail, try placing groups with a single eligible slot first. Every group must still fit within the original capacity and eligibility constraints.
+- Add positive and negative inventory tests. The cut planner, search limits and JSON v1 fields remain unchanged. An unresolved history still blocks delivery without proving infeasibility.
+
 ## 0.1.10
 
 - Check the space needed by missing parent boards together. On a 100 × 100 board, two 50 × 100 live remnants can be direct children of the board. If each names a different missing parent, there is no room for both intermediate cuts. Preflight and replay now report `ParentChildrenAreaExceeded` for this contradiction, even when another leaf is present. The checks also cover groups competing for several recorded boards and minimum area for missing generations.

@@ -192,7 +192,7 @@ fn greedy_history_fits(
   capacities : Array[Int64],
   spread~ : Bool = false,
 ) -> Bool {
-  // Both passes must place every group without exceeding any eligible slot.
+  // Every pass must place all groups without exceeding any eligible slot.
   let remaining = capacities.copy()
   for (area, candidates) in groups {
     let mut best = -1
@@ -221,8 +221,23 @@ fn constructive_history_fits(
   groups : Array[(Int64, Array[Int32])],
   capacities : Array[Int64],
 ) -> Bool {
-  greedy_history_fits(groups, capacities) ||
-  greedy_history_fits(groups, capacities, spread=true)
+  if greedy_history_fits(groups, capacities) ||
+    greedy_history_fits(groups, capacities, spread=true) {
+    return true
+  }
+  // Both choices can strand a smaller group that has only one eligible
+  // slot. Reserve those groups first, preserving order within each set.
+  // Keep empty candidate lists: they must still cause placement to fail.
+  let reserved = groups.filter(g => g.1.length() == 1)
+  if reserved.is_empty() || reserved.length() == groups.length() {
+    return false
+  }
+  for group in groups {
+    if group.1.length() != 1 {
+      reserved.push(group)
+    }
+  }
+  greedy_history_fits(reserved, capacities)
 }
 
 ///|
@@ -2423,6 +2438,21 @@ pub fn validate_inventory_integrity(
                 }
             }
             match live_capacity {
+              Fits if !detached_live.is_empty() &&
+                joint_missing_area_conflict(
+                  live_leaves, detached_live, free_nodes, direct_children,
+                ) =>
+                issues.push(
+                  make_batch_issue(
+                    ParentChildrenAreaExceeded,
+                    "live leaves and their missing parents fit the residual slots",
+                    "insufficient area for distinct missing-parent margins",
+                    "The residual slots cannot hold all live leaves and the required parent margins.",
+                    batch_id~,
+                    stock_id=Some(root_id),
+                    board_id=Some(root_id),
+                  ),
+                )
               Fits if eligible_ancestors.length() > 1 &&
                 (
                   full_span_slot_conflict(

@@ -8,7 +8,7 @@
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
 - **视频演示**：[六刀切出三件成品，再看余料如何跨单复用](https://raw.githubusercontent.com/aa-11aa/panelsaw/main/.github/demo/panelsaw-0.1.5-zh.mp4)（0.1.5，1 分 44 秒，MP4，中文合成旁白） · [字幕](https://github.com/aa-11aa/panelsaw/blob/main/.github/demo/panelsaw-0.1.5-zh.srt)
-- **MoonBit 模块**：`aa-11aa/panelsaw`（`0.1.10`，许可证 `MIT`）。
+- **MoonBit 模块**：`aa-11aa/panelsaw`（`0.1.11`，许可证 `MIT`）。
 - **版本记录**：[更新日志](CHANGELOG.md) · [Mooncakes 版本列表](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ---
@@ -99,7 +99,9 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
   - 订单 B：领用上述余料，新增原板消耗 **`0`**；交付 `300×500`（`150,000 mm²`），锯缝 `1,500 mm²`，剩余 `94×500`（`47,000 mm²`，因宽 `< 100 mm` 归为废料）。
   - 跨订单面积总账：`500,000 = 300,000 + 150,000 + 1,500 + 1,500 + 47,000`，误差 **`0 mm²`**。
 
-**缺档余料的验收示例**　100×100 mm 原板可直接切出两块 50×100 mm 余料。若两块都可用，且各自声明不同的缺档父板，原板就没有空间容纳这两次中间切割。0.1.10 会在预检和重放时拒绝该记录。两块 49×100 mm 余料仍可分别从两块 50×100 mm 父板切出。可用 `moon test --target js --frozen -j 1 inventory_projection_test.mbt` 复核。详见[历史库存边界](docs/limitations-and-scope.md#7-历史库存的真实性边界)。
+**不同余料共用空间时怎样验收**　把 2×4 mm 原板分成两块已耗的 2×2 mm 板。若五片可用的 1×1 mm 余料各有一个不同的缺档父板，五个父板至少共需 10 mm²，超过原板的 8 mm²。0.1.11 会在规划前拒绝这份历史。若每片都有独立的 1×2 mm 父板，四片即可容纳。可运行 `moon test --target js --frozen -j 1 inventory_projection_test.mbt` 复核。
+
+**缺档余料的验收示例**　100×100 mm 原板可直接切出两块 50×100 mm 余料。若两块都可用，且各自声明不同的缺档父板，原板就没有空间容纳这两次中间切割。从 0.1.10 起，程序会在预检和重放时拒绝该记录。两块 49×100 mm 余料仍可分别从两块 50×100 mm 父板切出。可用 `moon test --target js --frozen -j 1 inventory_projection_test.mbt` 复核。详见[历史库存边界](docs/limitations-and-scope.md#7-历史库存的真实性边界)。
 
 ### 4.3 三策略量化对比（Case E 跨批次 & 120 场景批量对照）
 - **指定人工可复算跨批次案例（Case E，`examples/case_e_cross_batch_compare.json`）**：2 张 `1000×500` 新原板，连续两批需求 `600×500` 与 `300×500`（锯缝 `3 mm`）：
@@ -128,18 +130,18 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-### 方式 A：通过 MoonBit 模块依赖引入（`0.1.10`）
+### 方式 A：通过 MoonBit 模块依赖引入（`0.1.11`）
 
 在消费模块根目录运行以下命令添加注册表依赖，随后核对 `moon.mod` 中的实际版本。要使用本地维护副本，请采用方式 B。
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.10
+moon add aa-11aa/panelsaw@0.1.11
 ```
 
-固定到 0.1.10 时，`moon.mod` 的声明为：
+固定到 0.1.11 时，`moon.mod` 的声明为：
 
 ```
-import { "aa-11aa/panelsaw@0.1.10" }
+import { "aa-11aa/panelsaw@0.1.11" }
 ```
 
 在 `moon.pkg` 中导入并运行：
@@ -162,10 +164,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.10" }
+import { "aa-11aa/panelsaw@0.1.11" }
 ```
 
-上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，`aa-11aa/panelsaw@0.1.10` 是本地工作区中的库版本。
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，`aa-11aa/panelsaw@0.1.11` 是本地工作区中的库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```

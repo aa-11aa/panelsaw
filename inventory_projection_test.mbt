@@ -588,3 +588,123 @@ test "a missing inner parent needs one more unit than its full-span leaf" {
     }
   }
 }
+
+///|
+test "reserve a required slot before assigning a larger flexible leaf" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 16, 10, "OAK", 18),
+    status: Consumed,
+  }
+  fn row(
+    id : String,
+    pid : String,
+    n : Int32,
+    w : Int32,
+    h : Int32,
+  ) -> @panelsaw.StockItem {
+    let r = @panelsaw.StockItem::new_remnant(id, root, "CUT-" + pid, n, w, h)
+    { ..r, parent_stock_id: Some(pid), }
+  }
+  // Two equal-area slots. The 6 x 6 leaf fits either, but 8 x 4
+  // requires E0. Ties in both original passes send 6 x 6 to E0.
+  let rows = [
+    root,
+    { ..row("E0", "R", 1, 10, 6), status: Consumed, },
+    { ..row("E1", "R", 2, 6, 10), status: Consumed, },
+    { ..row("K", "R", 3, 10, 4), status: Scrapped, },
+    row("A", "PA", 1, 8, 4),
+    row("B", "PB", 1, 6, 6),
+  ]
+  // PA is 10 x 5. Five 2 x 1 parents fit beside A and five below PA.
+  // PB is 6 x 7, leaving a 6 x 3 strip for nine more 2 x 1 parents.
+  for i in 0..<19 {
+    rows.push(row("L\{i}", "M\{i}", 1, 1, 1))
+  }
+  verify_slot_axes(rows, true)
+  // Despite enough total area, two forced 8 x 4 leaves exceed E0.
+  rows.push(row("C", "PC", 1, 8, 4))
+  verify_slot_axes(rows, false)
+}
+
+///|
+test "missing parents leave distinct area margins in both occupied slots" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 2, 4, "OAK", 18),
+    status: Consumed,
+  }
+  for
+    (n, pairs, valid) in [
+      (4, 0, true),
+      (5, 0, false),
+      (6, 0, false),
+      (5, 1, true),
+      (6, 1, false),
+      (6, 2, true),
+      (8, 4, true),
+    ] {
+    let rows = [root]
+    for i in 0..<2 {
+      let slot = @panelsaw.StockItem::new_remnant(
+        "E\{i}",
+        root,
+        "OLD",
+        i + 1,
+        2,
+        2,
+      )
+      rows.push({ ..slot, status: Consumed, })
+    }
+    for i in 0..<n {
+      let p = if i < 2 * pairs { i / 2 } else { i }
+      let leaf = @panelsaw.StockItem::new_remnant(
+        "L\{i}",
+        root,
+        "P\{p}",
+        i + 1,
+        1,
+        1,
+      )
+      rows.push({ ..leaf, parent_stock_id: Some("M\{p}"), })
+    }
+    // Each 2 x 2 slot has two rows. A 1 x 1 child either shares a
+    // 2 x 1 parent with a sibling or uses a row on its own.
+    verify_slot_axes(rows, valid)
+  }
+}
+
+///|
+test "a small extra leaf cannot pay for other groups' missing parents" {
+  let root = {
+    ..@panelsaw.StockItem::new_board("R", 6, 12, "OAK", 18),
+    status: Consumed,
+  }
+  let rows = [root]
+  for i in 0..<2 {
+    let slot = @panelsaw.StockItem::new_remnant(
+      "E\{i}",
+      root,
+      "CUT",
+      i + 1,
+      6,
+      6,
+    )
+    rows.push({ ..slot, status: Consumed, })
+  }
+  fn leaf(n : Int32, w : Int32, h : Int32) -> @panelsaw.StockItem {
+    let item = @panelsaw.StockItem::new_remnant("L\{n}", root, "OLD", 1, w, h)
+    { ..item, parent_stock_id: Some("M\{n}"), }
+  }
+  for i in 0..<3 {
+    rows.push(leaf(i, 3, 5))
+  }
+  // Four 3 x 6 parents fit. One spare 3 x 1 strip can hold a
+  // 2 x 1 parent for the extra leaf. A 4 x 4 fourth leaf would
+  // require at least 61 + 3 + 3 + 3 + 4 units in just 72.
+  for (w, h, valid) in [(3, 5, true), (4, 4, false)] {
+    let batch = rows.copy()
+    batch.push(leaf(3, w, h))
+    verify_slot_axes(batch, valid)
+    batch.push(leaf(4, 1, 1))
+    verify_slot_axes(batch, valid)
+  }
+}

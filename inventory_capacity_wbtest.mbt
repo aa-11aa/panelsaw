@@ -370,3 +370,21 @@ test "projection never rejects three rectangles with a placement on a 4 by 4 gri
     }
   }
 }
+
+///|
+test "reserving singleton slots still requires a complete assignment" {
+  let groups : Array[(Int64, Array[Int32])] = [(36L, [0, 1]), (32L, [0])]
+  for _ in 0..<19 {
+    groups.push((1L, [0, 1]))
+  }
+  let capacity = [60L, 60L]
+  assert_false(greedy_history_fits(groups, capacity))
+  assert_false(greedy_history_fits(groups, capacity, spread=true))
+  assert_true(check_joint_history_capacity(groups, capacity) is Fits)
+  assert_eq(capacity, [60L, 60L])
+  // No slot may be added, and an unplaceable group must not disappear.
+  assert_false(constructive_history_fits(groups + [(1L, [])], capacity))
+  assert_false(constructive_history_fits(groups + [(32L, [0])], capacity))
+  assert_eq(groups[0].0, 36L)
+  assert_eq(capacity, [60L, 60L])
+}
