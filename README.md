@@ -8,7 +8,7 @@
 - **公开仓库**：https://github.com/aa-11aa/panelsaw
 - **在线 Wasm 演示工作台**：https://aa-11aa.github.io/panelsaw/
 - **视频演示**：[六刀切出三件成品，再看余料如何跨单复用](https://raw.githubusercontent.com/aa-11aa/panelsaw/main/.github/demo/panelsaw-0.1.5-zh.mp4)（0.1.5，1 分 44 秒，MP4，中文合成旁白） · [字幕](https://github.com/aa-11aa/panelsaw/blob/main/.github/demo/panelsaw-0.1.5-zh.srt)
-- **MoonBit 模块**：`aa-11aa/panelsaw`（`0.1.8`，许可证 `MIT`）。
+- **MoonBit 模块**：`aa-11aa/panelsaw`（`0.1.9`，许可证 `MIT`）。
 - **版本记录**：[更新日志](CHANGELOG.md) · [Mooncakes 版本列表](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ---
@@ -104,7 +104,9 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
   - `RemnantFirst+VerticalFirst`：新板 1 张（外部投入 `500,000 mm²`），复用内部余料 `198,500 mm²`（不重复计入外部投入），交付 `450,000 mm²`，跨批次利用率 **`90.00%`**，误差 `0 mm²`。
   - `BestFit+VerticalFirst` / `NewStockFirst+VerticalFirst`：新板 2 张（外部投入 `1,000,000 mm²`），交付 `450,000 mm²`，跨批次利用率 **`45.00%`**，误差 `0 mm²`。
   - *适用范围说明*：`90% / 45% / 45%` 仅针对上述特定跨批次示例，不代表普遍提升比例，也不预设任一策略永远获胜。
-- **批量确定性对照（`cmd/main`）**：**120 组**无 ID 业务去重场景 × 2 批次 × 3 策略（仅先纵切）= **720 次规划**，其中 Complete 682、Partial 20、NoPlanFound 18。对 702 份 Complete/Partial 方案独立重放与面积核算，均无失败。Partial/NoPlanFound 只表示当前启发式未找到完整方案，订单可行性仍未证明；内置规划器第三阶段仅修整。三策略在不同场景下各有胜负与平局。
+- **首件旋转复试**。例如净板 400×400 mm、锯缝 3 mm，首件 220×217 可旋转，另一件 217×177 禁止旋转。先纵切 217 mm，再沿条带横切 220 mm，两件恰好占满条带（220 + 3 + 177 = 400）。0.1.9 在原方案只交部分零件、排序后的首件两个方向都放得下时，多试一次旋转首件。只有能全部交付才采用新方案。
+- **用料取舍**。对照 0.1.8，固定的 720 次任务多交 1 件，累计少用新板 5,557,522 mm²，废料增加 111,032 mm²，锯缝损失增加 6,712 mm²，多 2 刀。按原业务评分比较 360 组两批任务，10 组改善、11 组变差、339 组持平。旧账本仍可独立重放，历史布局请用当时版本复现。
+- **批量确定性对照（`cmd/main`）**：**120 组**无 ID 业务去重场景 × 2 批次 × 3 策略（仅先纵切）= **720 次规划**，其中 Complete 683、Partial 19、NoPlanFound 18。对 702 份 Complete/Partial 方案独立重放与面积核算，均无失败。Partial/NoPlanFound 只表示当前启发式未找到完整方案，订单可行性仍未证明；内置规划器第三阶段仅修整。三策略在不同场景下各有胜负与平局。
 - **Case E 的分母与期末库存**：`90.00%` 的分母是 RemnantFirst 实际领用的新板 `500,000 mm²`（`450,000/500,000`）；`45.00%` 的分母是两张新板 `1,000,000 mm²`（`450,000/1,000,000`）。按相同期初库存 `1,000,000 mm²` 计三者都是 45%。RemnantFirst 期末另有未使用完整新板 `500,000 mm²` 和 `47,000 mm²` 废料、可回收余料 0；另两种策略期末有 `547,000 mm²` 可回收余料。90%/45% 不是 50% 的材料成本节约。
 - **BestFit 优先级**：`placed_count` 降序 → `scrap_area` 升序 → `util_bps` 降序 → `loss_area` 升序 → `cut_count` 升序 → 优先 `ReusableRemnant` → `stock.id` 升序；这是局部确定性启发式，不保证全局最优。详见限制说明文档。
 
@@ -124,18 +126,18 @@ PanelSaw 使用纯 **MoonBit**（零第三方核心依赖，标准库实现，�
 
 ## 6. 独立工程开箱调用示例（可直接复制运行）
 
-### 方式 A：通过 MoonBit 模块依赖引入（`0.1.8`）
+### 方式 A：通过 MoonBit 模块依赖引入（`0.1.9`）
 
 在消费模块根目录运行以下命令添加注册表依赖，随后核对 `moon.mod` 中的实际版本。要使用本地维护副本，请采用方式 B。
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.8
+moon add aa-11aa/panelsaw@0.1.9
 ```
 
-固定到 0.1.8 时，`moon.mod` 的声明为：
+固定到 0.1.9 时，`moon.mod` 的声明为：
 
 ```
-import { "aa-11aa/panelsaw@0.1.8" }
+import { "aa-11aa/panelsaw@0.1.9" }
 ```
 
 在 `moon.pkg` 中导入并运行：
@@ -158,10 +160,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.8" }
+import { "aa-11aa/panelsaw@0.1.9" }
 ```
 
-上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，`aa-11aa/panelsaw@0.1.8` 是本地工作区中的库版本。
+上例中 `local/panelsaw_demo` 的 `version = "0.1.0"` 是独立消费项目自己的版本号，`aa-11aa/panelsaw@0.1.9` 是本地工作区中的库版本。
 
 **`my_workspace/consumer/moon.pkg`**
 ```

@@ -344,24 +344,50 @@ pub fn plan_cuts(
       }
   }
 
-  let (primary_dir, secondary_dir, board_primary, board_secondary, sorted_parts) = match
+  let sorted_parts = match strategy {
+    VerticalFirst => sort_parts_vertical_first(parts)
+    HorizontalFirst => sort_parts_horizontal_first(parts)
+  }
+  let original = plan_sorted(
+    board, rules, strategy, usable, sorted_parts, false,
+  )
+  // The first orientation fixes the strip span. Try its alternative once,
+  // without changing part order, strip direction or permitted cutting stages.
+  if original.status == Partial &&
+    can_rotate_start(sorted_parts, usable, rules.kerf) {
+    let retry = plan_sorted(board, rules, strategy, usable, sorted_parts, true)
+    if retry.status == Complete {
+      return retry
+    }
+  }
+  original
+}
+
+///|
+/// A retry can differ only when both orientations of the first part fit.
+fn can_rotate_start(parts : Array[Part], usable : Rect, kerf : Int32) -> Bool {
+  guard parts is [first, ..] else { return false }
+  first.allow_rotate &&
+  first.width != first.height &&
+  can_fit_span(first.width, usable.width, kerf) &&
+  can_fit_span(first.height, usable.height, kerf) &&
+  can_fit_span(first.height, usable.width, kerf) &&
+  can_fit_span(first.width, usable.height, kerf)
+}
+
+///|
+fn plan_sorted(
+  board : Board,
+  rules : CutRules,
+  strategy : PlanStrategy,
+  usable : Rect,
+  sorted_parts : Array[Part],
+  rotate_first : Bool,
+) -> CutPlan {
+  let (primary_dir, secondary_dir, board_primary, board_secondary) = match
     strategy {
-    VerticalFirst =>
-      (
-        Vertical,
-        Horizontal,
-        usable.width,
-        usable.height,
-        sort_parts_vertical_first(parts),
-      )
-    HorizontalFirst =>
-      (
-        Horizontal,
-        Vertical,
-        usable.height,
-        usable.width,
-        sort_parts_horizontal_first(parts),
-      )
+    VerticalFirst => (Vertical, Horizontal, usable.width, usable.height)
+    HorizontalFirst => (Horizontal, Vertical, usable.height, usable.width)
   }
 
   let kerf = rules.kerf
@@ -372,8 +398,13 @@ pub fn plan_cuts(
   let deferred : Array[Part] = []
   let mut placed_count = 0
 
-  for part in sorted_parts {
-    let cands = candidate_orientations(part, strategy)
+  for index, part in sorted_parts {
+    let orientations = candidate_orientations(part, strategy)
+    let cands = if rotate_first && index == 0 {
+      orientations.rev()
+    } else {
+      orientations
+    }
 
     // 1. Try exact primary-span match in an existing strip (no Stage 3 cut needed),
     //    choosing the strip with minimum remaining secondary span after placement.

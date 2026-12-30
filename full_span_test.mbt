@@ -1,4 +1,93 @@
 ///|
+test "a rotated first part unlocks two-stage delivery in both directions" {
+  let board : @panelsaw.Board = { width: 410, height: 414, }
+  let rules : @panelsaw.CutRules = {
+    kerf: 3,
+    trim_left: 4,
+    trim_right: 6,
+    trim_top: 5,
+    trim_bottom: 9,
+    max_stages: 2,
+  }
+  let a : @panelsaw.Part = {
+    id: "A",
+    width: 220,
+    height: 217,
+    allow_rotate: true,
+  }
+  let b : @panelsaw.Part = {
+    id: "B",
+    width: 217,
+    height: 177,
+    allow_rotate: false,
+  }
+  let strategies : Array[@panelsaw.PlanStrategy] = [
+    VerticalFirst,
+    HorizontalFirst,
+  ]
+  for strategy in strategies {
+    let (plan, result) = @panelsaw.plan_and_validate(
+      board,
+      rules,
+      [a, b],
+      strategy,
+    )
+    assert_true(result.is_valid)
+    assert_eq(result.area_balance_error, 0L)
+    assert_eq(plan.status, Complete)
+    assert_eq(plan.stats.stages_used, 2)
+    assert_eq(plan.stats.parts_area, 86149L)
+    assert_eq(plan.stats.trim_loss, 9740L)
+    assert_eq(plan.tree.finished_part_nodes()[0].kind, FinishedPart("A", true))
+    if strategy == VerticalFirst {
+      assert_eq(plan.cuts.map(c => c.position), [217, 220])
+      assert_eq(plan.stats.kerf_loss, 1851L)
+    }
+    let fixed = @panelsaw.plan_cuts(
+      board,
+      rules,
+      [{ ..a, allow_rotate: false, }, b],
+      strategy,
+    )
+    assert_eq(fixed.status, Partial)
+    assert_eq(fixed.unplaced_part_ids, ["B"])
+  }
+}
+
+///|
+test "a rotated start preserves the kerf boundary and existing full plans" {
+  let board : @panelsaw.Board = { width: 400, height: 400, }
+  let rules = @panelsaw.CutRules::simple(3, 2)
+  let a : @panelsaw.Part = {
+    id: "A",
+    width: 220,
+    height: 217,
+    allow_rotate: true,
+  }
+  let b : @panelsaw.Part = {
+    id: "B",
+    width: 217,
+    height: 177,
+    allow_rotate: false,
+  }
+  for gap in [0, 1, 2, 3, 4] {
+    let (plan, result) = @panelsaw.plan_and_validate(
+      board,
+      rules,
+      [a, { ..b, height: b.height - gap, }],
+      VerticalFirst,
+    )
+    assert_true(result.is_valid)
+    assert_eq(plan.status == Complete, gap == 0 || gap > rules.kerf)
+  }
+  let wide = @panelsaw.plan_vertical_first({ ..board, width: 500, }, rules, [
+    a, b,
+  ])
+  assert_eq(wide.status, Complete)
+  assert_eq(wide.tree.finished_part_nodes()[0].kind, FinishedPart("A", false))
+}
+
+///|
 test "a strip spanning the usable board leaves stage two for trimming" {
   let strategies : Array[@panelsaw.PlanStrategy] = [
     VerticalFirst,

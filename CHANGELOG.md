@@ -2,6 +2,13 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.9
+
+- When the first strip leaves an incomplete plan and the first part fits both ways, try rotating that part once. Keep the second plan only if it delivers every part. Part order, grain restrictions, stage limits, and plan validation still apply.
+- A 400 × 400 usable board with a 3 mm kerf now fits a rotatable 220 × 217 part and a fixed 217 × 177 part in two stages. The first part rotates to 217 × 220. Both parts fit the 217 mm strip because 220 + 3 + 177 = 400.
+- The 240 single-board runs have 129 complete plans, up from 125. The 720 batch runs have 683 complete, 19 partial, and 18 without a plan. In this workload one more part is delivered and new board consumption falls by 5,557,522 mm². Scrap rises by 111,032 mm², kerf loss by 6,712 mm² and the cut count by two. Across 360 pairs of batches, 10 business scores improve, 11 decline, and 339 stay the same. Results depend on the order and available stock.
+- Previously saved plans can still be replayed under their original rules. Use the earlier planner to reproduce the exact layout from a previous release.
+
 ## 0.1.8
 
 - Keep edited order fields when switching views. The workbench disables downloads during edits and pending imports. A delayed read cannot overwrite a newer selection or a later edit.
