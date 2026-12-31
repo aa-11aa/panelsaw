@@ -153,12 +153,22 @@ pub fn compare_cross_batch_strategies(
   doc : CrossBatchOrderDoc,
   cut_strategy : @panelsaw.PlanStrategy,
 ) -> CrossBatchComparisonResult {
-  let reserved_future_ids : Array[String] = []
-  for b in doc.batches {
-    for stock in b.added_new_boards {
-      reserved_future_ids.push(stock.id)
-    }
-  }
+  compare_cross_batch_with_details(doc, cut_strategy, fn(_, _, _) { () })
+}
+
+///|
+/// The Web bridge renders each selected ledger as it is evaluated. Keep the
+/// three simulations and their ranking identical to the CLI summary.
+#internal(sequence, "Stream selected ledgers to the Web bridge")
+pub fn compare_cross_batch_with_details(
+  doc : CrossBatchOrderDoc,
+  cut_strategy : @panelsaw.PlanStrategy,
+  render : (
+    Array[@panelsaw.BatchRecord],
+    @panelsaw.BatchValidationResult,
+    CrossBatchStrategyRow,
+  ) -> Unit,
+) -> CrossBatchComparisonResult {
   let seen_batches : Map[String, Bool] = Map([])
   for b in doc.batches {
     if seen_batches.contains(b.order.batch_id) {
@@ -176,183 +186,186 @@ pub fn compare_cross_batch_strategies(
     BestFit,
   ]
 
-  let unsorted : Array[CrossBatchStrategyRow] = []
-  let scores : Array[@panelsaw.BusinessScore] = []
-
+  let rows = []
   for ss in stock_strategies {
-    // Strictly isolated clone for each strategy
-    let working = doc.initial_inventory.clone()
-    let recs : Array[@panelsaw.BatchRecord] = []
-    let step_metrics : Array[CrossBatchStepMetric] = []
+    let (records, validation, row) = execute_cross_batch(doc, ss, cut_strategy)
+    render(records, validation, row)
+    rows.push(row)
+  }
+  rank_cross_batch_rows(doc.batches.length(), rows)
+}
 
-    let mut tot_delivered_cnt = 0
-    let mut tot_unplaced_cnt = 0
-    let mut tot_new_cnt = 0
-    let mut tot_new_area = 0L
-    let mut tot_rem_cnt = 0
-    let mut tot_rem_area = 0L
-    let mut tot_parts_area = 0L
-    let mut tot_kerf = 0L
-    let mut tot_trim = 0L
-    let mut tot_scrap = 0L
-    let mut tot_cuts = 0
-    let mut ext_input_area = 0L
-    // New boards are counted on consumption. Only remnants present at
-    // the start of this window can contribute additional external area.
-    let opening_remnants : Map[String, Int64] = Map([])
-    for item in doc.initial_inventory.items {
-      if item.kind == ReusableRemnant && item.status == Available {
-        opening_remnants[item.id] = @panelsaw.stock_area(item)
-      }
+///|
+/// Summarize only the selected ledger. CLI and Web replay these same records.
+/// A failed attempt stays visible in the diagnostics but does not consume stock.
+#internal(sequence, "Shared by the CLI and Web frontends")
+pub fn execute_cross_batch(
+  doc : CrossBatchOrderDoc,
+  ss : @panelsaw.StockSelectionStrategy,
+  cut_strategy : @panelsaw.PlanStrategy,
+) -> (
+  Array[@panelsaw.BatchRecord],
+  @panelsaw.BatchValidationResult,
+  CrossBatchStrategyRow,
+) {
+  let (recs, seq_val, aborted) = @panelsaw.plan_batch_sequence(
+    doc.initial_inventory,
+    doc.batches.map(fn(batch) { (batch.added_new_boards, batch.order) }),
+    ss,
+    cut_strategy,
+  )
+  let step_metrics : Array[CrossBatchStepMetric] = []
+
+  let mut tot_delivered_cnt = 0
+  let mut tot_unplaced_cnt = 0
+  let mut tot_new_cnt = 0
+  let mut tot_new_area = 0L
+  let mut tot_rem_cnt = 0
+  let mut tot_rem_area = 0L
+  let mut tot_parts_area = 0L
+  let mut tot_kerf = 0L
+  let mut tot_trim = 0L
+  let mut tot_scrap = 0L
+  let mut tot_cuts = 0
+  let mut ext_input_area = 0L
+  // New boards are counted on consumption. Only remnants present at
+  // the start of this window can contribute additional external area.
+  let opening_remnants : Map[String, Int64] = Map([])
+  for item in doc.initial_inventory.items {
+    if item.kind == ReusableRemnant && item.status == Available {
+      opening_remnants[item.id] = @panelsaw.stock_area(item)
     }
-    let mut aborted = false
-    let mut failed_batch_id : String? = None
-    let skipped_batch_ids : Array[String] = []
-    let mut abort_reason : String? = None
+  }
+  let mut failed_batch_id : String? = None
+  let skipped_batch_ids : Array[String] = []
+  let mut abort_reason : String? = None
 
-    for b_idx = 0; b_idx < doc.batches.length(); b_idx = b_idx + 1 {
-      let b = doc.batches[b_idx]
-      let (plan, closing) = @panelsaw.plan_batch_with_additions(
-        working,
-        b.added_new_boards,
-        b.order,
-        ss,
-        cut_strategy,
-        reserved_future_ids~,
-      )
-      let st = plan.stats
-      tot_delivered_cnt = tot_delivered_cnt + st.delivered_part_count
-      tot_unplaced_cnt = tot_unplaced_cnt + st.unplaced_part_count
-      tot_new_cnt = tot_new_cnt + st.consumed_new_board_count
-      tot_new_area = tot_new_area + st.consumed_new_board_area
-      tot_rem_cnt = tot_rem_cnt + st.consumed_remnant_count
-      tot_rem_area = tot_rem_area + st.consumed_remnant_area
-      tot_parts_area = tot_parts_area + st.delivered_parts_area
-      tot_kerf = tot_kerf + st.kerf_loss
-      tot_trim = tot_trim + st.trim_loss
-      tot_scrap = tot_scrap + st.scrap_area
-      tot_cuts = tot_cuts + st.total_cuts
+  for b_idx, b in recs {
+    let plan = b.plan
+    let failed = aborted && b_idx + 1 == recs.length()
+    let st = plan.stats
+    tot_delivered_cnt = tot_delivered_cnt + st.delivered_part_count
+    tot_unplaced_cnt = tot_unplaced_cnt + st.unplaced_part_count
+    tot_new_cnt = tot_new_cnt + st.consumed_new_board_count
+    tot_new_area = tot_new_area + st.consumed_new_board_area
+    tot_rem_cnt = tot_rem_cnt + st.consumed_remnant_count
+    tot_rem_area = tot_rem_area + st.consumed_remnant_area
+    tot_parts_area = tot_parts_area + st.delivered_parts_area
+    tot_kerf = tot_kerf + st.kerf_loss
+    tot_trim = tot_trim + st.trim_loss
+    tot_scrap = tot_scrap + st.scrap_area
+    tot_cuts = tot_cuts + st.total_cuts
 
-      let batch_proc = st.consumed_new_board_area + st.consumed_remnant_area
-      step_metrics.push({
-        batch_id: b.order.batch_id,
-        status: plan.status,
-        delivered_part_count: st.delivered_part_count,
-        unplaced_part_count: st.unplaced_part_count,
-        consumed_new_board_count: st.consumed_new_board_count,
-        consumed_new_board_area: st.consumed_new_board_area,
-        consumed_remnant_count: st.consumed_remnant_count,
-        consumed_remnant_area: st.consumed_remnant_area,
-        delivered_parts_area: st.delivered_parts_area,
-        kerf_loss: st.kerf_loss,
-        trim_loss: st.trim_loss,
-        scrap_area: st.scrap_area,
-        recovered_remnant_area: st.recovered_remnant_area,
-        total_cuts: st.total_cuts,
-        single_batch_utilization_bps: report_utilization_bps(
-          st.delivered_parts_area,
-          batch_proc,
-        ),
-      })
-
-      let commit_res = working.commit_batch(
-        b.added_new_boards,
-        b.order,
-        plan,
-        closing,
-      )
-      if commit_res.is_valid {
-        ext_input_area = ext_input_area + st.consumed_new_board_area
-        for asgn in plan.assignments {
-          if opening_remnants.get(asgn.stock_id) is Some(area) {
-            ext_input_area = ext_input_area + area
-            opening_remnants.remove(asgn.stock_id)
-          }
-        }
-      }
-      recs.push({
-        added_new_boards: b.added_new_boards,
-        order: b.order,
-        plan,
-        closing_inventory: closing,
-      })
-      if !commit_res.is_valid ||
-        plan.status == NoPlanFound ||
-        plan.status == InvalidInput {
-        aborted = true
-        failed_batch_id = Some(b.order.batch_id)
-        abort_reason = Some(
-          if plan.status == InvalidInput {
-            match plan.input_issues.get(0) {
-              Some(issue) if issue.code == HistoryCapacityUnresolved =>
-                "HistoryCapacityUnresolved: batch \{b.order.batch_id} needs more stock lineage to verify capacity within the search budget. Infeasibility is unproven."
-              Some(issue) if issue.code == ParentChildrenAreaExceeded =>
-                "ParentChildrenAreaExceeded: batch \{b.order.batch_id} has a proven inventory capacity conflict."
-              Some(issue) if issue.code == RemnantExceedsParent =>
-                "RemnantExceedsParent: batch \{b.order.batch_id} violates parent stock dimensions."
-              _ => "Batch \{b.order.batch_id} has invalid input."
-            }
-          } else if plan.status == NoPlanFound {
-            "Batch \{b.order.batch_id} found no feasible cutting plan for current stock; remaining batches skipped."
-          } else {
-            "Batch \{b.order.batch_id} failed independent validation commit; remaining batches skipped."
-          },
-        )
-        for rem_idx = b_idx + 1
-            rem_idx < doc.batches.length()
-            rem_idx = rem_idx + 1 {
-          skipped_batch_ids.push(doc.batches[rem_idx].order.batch_id)
-        }
-        break
-      }
-    }
-
-    let seq_val = @panelsaw.validate_multi_batch_sequence(
-      doc.initial_inventory,
-      recs,
-    )
-    let sid = strategy_label(ss, cut_strategy)
-    let proc_area = tot_new_area + tot_rem_area
-    unsorted.push({
-      rank: 0,
-      strategy_id: sid,
-      stock_strategy: ss,
-      cut_strategy,
-      delivered_part_count: tot_delivered_cnt,
-      unplaced_part_count: tot_unplaced_cnt,
-      consumed_new_board_count: tot_new_cnt,
-      consumed_new_board_area: tot_new_area,
-      delivered_parts_area: tot_parts_area,
-      consumed_remnant_count: tot_rem_cnt,
-      consumed_remnant_area: tot_rem_area,
-      processed_material_area: proc_area,
-      external_input_material_area: ext_input_area,
-      cross_batch_utilization_bps: report_utilization_bps(
-        tot_parts_area, ext_input_area,
+    let batch_proc = st.consumed_new_board_area + st.consumed_remnant_area
+    step_metrics.push({
+      batch_id: b.order.batch_id,
+      status: plan.status,
+      delivered_part_count: st.delivered_part_count,
+      unplaced_part_count: st.unplaced_part_count,
+      consumed_new_board_count: st.consumed_new_board_count,
+      consumed_new_board_area: st.consumed_new_board_area,
+      consumed_remnant_count: st.consumed_remnant_count,
+      consumed_remnant_area: st.consumed_remnant_area,
+      delivered_parts_area: st.delivered_parts_area,
+      kerf_loss: st.kerf_loss,
+      trim_loss: st.trim_loss,
+      scrap_area: st.scrap_area,
+      recovered_remnant_area: st.recovered_remnant_area,
+      total_cuts: st.total_cuts,
+      single_batch_utilization_bps: report_utilization_bps(
+        st.delivered_parts_area,
+        batch_proc,
       ),
-      kerf_loss: tot_kerf,
-      trim_loss: tot_trim,
-      scrap_area: tot_scrap,
-      total_cuts: tot_cuts,
-      is_valid: seq_val.is_valid,
-      area_balance_error: seq_val.area_balance_error,
-      planned_batch_count: doc.batches.length(),
-      executed_batch_count: step_metrics.length(),
-      aborted,
-      failed_batch_id,
-      skipped_batch_ids,
-      abort_reason,
-      batches: step_metrics,
     })
+
+    if !failed {
+      ext_input_area = ext_input_area + st.consumed_new_board_area
+      for asgn in plan.assignments {
+        if opening_remnants.get(asgn.stock_id) is Some(area) {
+          ext_input_area = ext_input_area + area
+          opening_remnants.remove(asgn.stock_id)
+        }
+      }
+    }
+    if failed {
+      failed_batch_id = Some(b.order.batch_id)
+      abort_reason = Some(
+        if plan.status == InvalidInput {
+          match plan.input_issues.get(0) {
+            Some(issue) if issue.code == HistoryCapacityUnresolved =>
+              "HistoryCapacityUnresolved: batch \{b.order.batch_id} needs more stock lineage to verify capacity within the search budget. Infeasibility is unproven."
+            Some(issue) if issue.code == ParentChildrenAreaExceeded =>
+              "ParentChildrenAreaExceeded: batch \{b.order.batch_id} has a proven inventory capacity conflict."
+            Some(issue) if issue.code == RemnantExceedsParent =>
+              "RemnantExceedsParent: batch \{b.order.batch_id} violates parent stock dimensions."
+            _ => "Batch \{b.order.batch_id} has invalid input."
+          }
+        } else if plan.status == NoPlanFound {
+          "Batch \{b.order.batch_id} found no feasible cutting plan for current stock; remaining batches skipped."
+        } else {
+          "Batch \{b.order.batch_id} failed independent validation commit; remaining batches skipped."
+        },
+      )
+      for rem_idx = b_idx + 1
+          rem_idx < doc.batches.length()
+          rem_idx = rem_idx + 1 {
+        skipped_batch_ids.push(doc.batches[rem_idx].order.batch_id)
+      }
+      break
+    }
+  }
+  let sid = strategy_label(ss, cut_strategy)
+  let proc_area = tot_new_area + tot_rem_area
+  let metrics : CrossBatchStrategyRow = {
+    rank: 0,
+    strategy_id: sid,
+    stock_strategy: ss,
+    cut_strategy,
+    delivered_part_count: tot_delivered_cnt,
+    unplaced_part_count: tot_unplaced_cnt,
+    consumed_new_board_count: tot_new_cnt,
+    consumed_new_board_area: tot_new_area,
+    delivered_parts_area: tot_parts_area,
+    consumed_remnant_count: tot_rem_cnt,
+    consumed_remnant_area: tot_rem_area,
+    processed_material_area: proc_area,
+    external_input_material_area: ext_input_area,
+    cross_batch_utilization_bps: report_utilization_bps(
+      tot_parts_area, ext_input_area,
+    ),
+    kerf_loss: tot_kerf,
+    trim_loss: tot_trim,
+    scrap_area: tot_scrap,
+    total_cuts: tot_cuts,
+    is_valid: seq_val.is_valid,
+    area_balance_error: seq_val.area_balance_error,
+    planned_batch_count: doc.batches.length(),
+    executed_batch_count: step_metrics.length(),
+    aborted,
+    failed_batch_id,
+    skipped_batch_ids,
+    abort_reason,
+    batches: step_metrics,
+  }
+  (recs, seq_val, metrics)
+}
+
+///|
+/// Preserve the existing ranking without planning each strategy a second time.
+fn rank_cross_batch_rows(
+  batch_count : Int32,
+  unsorted : Array[CrossBatchStrategyRow],
+) -> CrossBatchComparisonResult {
+  let scores : Array[@panelsaw.BusinessScore] = []
+  for row in unsorted {
     scores.push({
-      delivered_part_count: tot_delivered_cnt,
-      consumed_new_board_area: tot_new_area,
-      scrap_area: tot_scrap,
-      kerf_loss: tot_kerf,
-      total_cuts: tot_cuts,
+      delivered_part_count: row.delivered_part_count,
+      consumed_new_board_area: row.consumed_new_board_area,
+      scrap_area: row.scrap_area,
+      kerf_loss: row.kerf_loss,
+      total_cuts: row.total_cuts,
     })
   }
-
   // Deterministic ranking using accepted BusinessScore + valid-first + strategy_id tie-break
   let order : Array[Int32] = []
   for i = 0; i < unsorted.length(); i = i + 1 {
@@ -403,11 +416,7 @@ pub fn compare_cross_batch_strategies(
   } else {
     None
   }
-  {
-    batch_count: doc.batches.length(),
-    best_strategy_id: best_id,
-    rows: ranked,
-  }
+  { batch_count, best_strategy_id: best_id, rows: ranked, }
 }
 
 ///|

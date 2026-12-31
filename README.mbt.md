@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-11aa/panelsaw/actions/workflows/ci.yml)
 
-**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.12`)
+**Staged Guillotine Panel Cutting Planner, Cross-Order Remnant Reuse Engine & Independent Replay Validator** (`0.1.13`)
 
 - **GitHub Repository**: https://github.com/aa-11aa/panelsaw
 - **Live Wasm Web Workbench**: https://aa-11aa.github.io/panelsaw/
-- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.12`, MIT License).
+- **MoonBit Module**: `aa-11aa/panelsaw` (`0.1.13`, MIT License).
 - **Versions**: [Changelog](CHANGELOG.md) · [Mooncakes](https://mooncakes.io/docs/aa-11aa/panelsaw)
 
 ## Overview
@@ -21,7 +21,9 @@ PanelSaw is a pure-MoonBit library (zero third-party core dependencies, JS + sta
 
 ## Check a result
 
-**Two equal strips.** On a 403 × 997 mm board with 3 mm kerf, six fixed 200 mm wide parts fit in two strips. Lengths 597, 197 and 197 fill one strip. Lengths 497, 297 and 197 fill the other. If a partial plan already has two equal strips and every part has that width with rotation disabled, the planner tries up to 65,536 sum transitions. It replaces the original plan only when all parts fit. Run `moon test --target js --frozen -j 1 paired_strips_test.mbt` to check both directions and the kerf boundaries.
+**Two equal strips.** On a 403 × 997 mm board with 3 mm kerf, six fixed 200 mm wide parts fit in two strips. Lengths 597, 197 and 197 fill one strip. Lengths 497, 297 and 197 fill the other. If a partial layout has two equal strips, all compatible pieces have that width and their orientations are fixed, the planner tries up to 65,536 sum transitions per eligible stock evaluation. Grain may fix an orientation even if the order permits rotation. A replacement must fit all pieces. Run `moon test --target js --frozen -j 1 paired_strips_test.mbt` to check both directions and the kerf boundaries.
+
+**Order-wide selection.** After a successful pair retry on a stock candidate, multi-board planning also tries the same stock and cut strategies without regrouping. Compare the entire batch or cross-batch order by delivered count, new stock area, scrap, kerf and cuts, retaining the paired layout on ties. This can save a new board or preserve offcuts needed later. A single call to `plan_batch` cannot anticipate later orders. See [the two-order example](docs/limitations-and-scope.md#4-启发式与全局最优).
 
 **A shared capacity check.** Consider a 2 × 4 board cut into two 2 × 2 pieces. Five available 1 × 1 offcuts each naming a distinct missing parent cannot fit. Each parent would need at least two cells and would have no room for another such parent alongside its own offcut. Four 1 × 2 parents with one offcut each do fit. This check has run before planning since 0.1.11.
 
@@ -43,17 +45,17 @@ Editing dimensions leaves the previous drawing on screen for comparison. Run the
 
 ## Standalone Consumer Quickstart
 
-### Option A: Versioned Module Dependency (`0.1.12`)
+### Option A: Versioned Module Dependency (`0.1.13`)
 
 Run the command in the consumer module and check the resolved version in `moon.mod`. Use Option B for the local maintenance checkout.
 
 ```sh
-moon add aa-11aa/panelsaw@0.1.12
+moon add aa-11aa/panelsaw@0.1.13
 ```
 
-To pin version 0.1.12 in `moon.mod`:
+To pin version 0.1.13 in `moon.mod`:
 ```
-import { "aa-11aa/panelsaw@0.1.12" }
+import { "aa-11aa/panelsaw@0.1.13" }
 ```
 
 ### Option B: Local Workspace / Unpacked Archive
@@ -69,10 +71,10 @@ members = ["panelsaw", "consumer"]
 ```
 name = "local/panelsaw_demo"
 version = "0.1.0"
-import { "aa-11aa/panelsaw@0.1.12" }
+import { "aa-11aa/panelsaw@0.1.13" }
 ```
 
-`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.12` is the local workspace library version.
+`local/panelsaw_demo`'s `version = "0.1.0"` is the independent consumer project's own version. `aa-11aa/panelsaw@0.1.13` is the local workspace library version.
 
 3. `my_workspace/consumer/moon.pkg`:
 ```

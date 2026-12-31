@@ -1,5 +1,5 @@
 ///|
-const CLI_VERSION : String = "panelsaw 0.1.12 (protocol v1)"
+const CLI_VERSION : String = "panelsaw 0.1.13 (protocol v1)"
 
 ///|
 fn cli_help_text() -> String {
@@ -1145,45 +1145,13 @@ fn run_batch(opts : CliOpts) -> Unit {
     }
   }
 
-  let working = doc.initial_inventory.clone()
-  let recs : Array[@lib.BatchRecord] = []
-  let reserved_future_ids : Array[String] = []
-  for b in doc.batches {
-    for stock in b.added_new_boards {
-      reserved_future_ids.push(stock.id)
-    }
-  }
-  let mut all_complete = true
-  for b in doc.batches {
-    let (plan, closing) = @lib.plan_batch_with_additions(
-      working,
-      b.added_new_boards,
-      b.order,
-      opts.stock_strategy,
-      opts.cut_strategy,
-      reserved_future_ids~,
-    )
-    if plan.status != Complete {
-      all_complete = false
-    }
-    let commit_res = working.commit_batch(
-      b.added_new_boards,
-      b.order,
-      plan,
-      closing,
-    )
-    recs.push({
-      added_new_boards: b.added_new_boards,
-      order: b.order,
-      plan,
-      closing_inventory: closing,
-    })
-    if !commit_res.is_valid {
-      all_complete = false
-      break
-    }
-  }
-  let seq_val = @lib.validate_multi_batch_sequence(doc.initial_inventory, recs)
+  let (recs, seq_val, _) = @protocol.execute_cross_batch(
+    doc,
+    opts.stock_strategy,
+    opts.cut_strategy,
+  )
+  let all_complete = recs.length() == doc.batches.length() &&
+    recs.iter().all(fn(rec) { rec.plan.status == Complete })
   let out_json = @protocol.stringify_json(
     @protocol.encode_cross_batch_ledger(doc.initial_inventory, recs, seq_val),
   )

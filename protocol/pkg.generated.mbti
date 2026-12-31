@@ -24,6 +24,8 @@ pub fn build_comparison_metrics(@panelsaw.Inventory, @panelsaw.StrategyCompariso
 
 pub fn compare_cross_batch_strategies(CrossBatchOrderDoc, @panelsaw.PlanStrategy) -> CrossBatchComparisonResult
 
+pub fn compare_cross_batch_with_details(CrossBatchOrderDoc, @panelsaw.PlanStrategy, (Array[@panelsaw.BatchRecord], @panelsaw.BatchValidationResult, CrossBatchStrategyRow) -> Unit) -> CrossBatchComparisonResult
+
 pub fn decode_cross_batch_ledger(String) -> Result[(@panelsaw.Inventory, Array[@panelsaw.BatchRecord]), ProtocolError]
 
 pub fn decode_cross_batch_order(String) -> Result[CrossBatchOrderDoc, ProtocolError]
@@ -73,6 +75,8 @@ pub fn encode_single_validation_report(@panelsaw.ValidationResult, target_kind? 
 pub fn encode_strategy_comparison(@panelsaw.Inventory, @panelsaw.StrategyComparisonResult) -> JsonVal
 
 pub fn encode_validation_result(@panelsaw.ValidationResult) -> JsonVal
+
+pub fn execute_cross_batch(CrossBatchOrderDoc, @panelsaw.StockSelectionStrategy, @panelsaw.PlanStrategy) -> (Array[@panelsaw.BatchRecord], @panelsaw.BatchValidationResult, CrossBatchStrategyRow)
 
 pub fn inspect_document_kind(String) -> Result[String, ProtocolError]
 

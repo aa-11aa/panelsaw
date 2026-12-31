@@ -403,12 +403,34 @@ fn repack_pair(
 }
 
 ///|
+/// Track successful pair searches across all stock candidates in a sequence.
+/// Even a candidate discarded by BestFit can affect which board wins.
+priv struct PairSearch {
+  enabled : Bool
+  mut used : Bool
+}
+
+///|
 /// Plan staged guillotine cuts for a single board using the chosen deterministic strategy.
 pub fn plan_cuts(
   board : Board,
   rules : CutRules,
   parts : Array[Part],
   strategy : PlanStrategy,
+) -> CutPlan {
+  plan_cuts_with_pairs(board, rules, parts, strategy, {
+    enabled: true,
+    used: false,
+  })
+}
+
+///|
+fn plan_cuts_with_pairs(
+  board : Board,
+  rules : CutRules,
+  parts : Array[Part],
+  strategy : PlanStrategy,
+  pairs : PairSearch,
 ) -> CutPlan {
   let input_issues = validate_problem(board, rules, parts)
   if input_issues.length() > 0 {
@@ -453,13 +475,15 @@ pub fn plan_cuts(
     HorizontalFirst => sort_parts_horizontal_first(parts)
   }
   let original = plan_sorted(
-    board, rules, strategy, usable, sorted_parts, false,
+    board, rules, strategy, usable, sorted_parts, false, pairs,
   )
   // The first orientation fixes the strip span. Try its alternative once,
   // without changing part order, strip direction or permitted cutting stages.
   if original.status == Partial &&
     can_rotate_start(sorted_parts, usable, rules.kerf) {
-    let retry = plan_sorted(board, rules, strategy, usable, sorted_parts, true)
+    let retry = plan_sorted(
+      board, rules, strategy, usable, sorted_parts, true, pairs,
+    )
     if retry.status == Complete {
       return retry
     }
@@ -487,6 +511,7 @@ fn plan_sorted(
   usable : Rect,
   sorted_parts : Array[Part],
   rotate_first : Bool,
+  pairs : PairSearch,
 ) -> CutPlan {
   let (primary_dir, secondary_dir, board_primary, board_secondary) = match
     strategy {
@@ -596,8 +621,10 @@ fn plan_sorted(
     }
   }
 
-  if !unplaced.is_empty() &&
+  if pairs.enabled &&
+    !unplaced.is_empty() &&
     repack_pair(strips, sorted_parts, strategy, board_secondary, kerf) {
+    pairs.used = true
     placed_count = sorted_parts.length()
     unplaced.clear()
   }

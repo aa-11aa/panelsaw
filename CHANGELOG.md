@@ -2,6 +2,12 @@
 
 All notable changes to PanelSaw are documented here. This project remains on JSON Protocol v1; the entries below distinguish release content from unchanged scope boundaries.
 
+## 0.1.13
+
+- After a successful two-strip regrouping in multi-board planning, compare the whole batch or sequence with a second run without regrouping. Use the existing business score and keep the regrouped plan on ties. Single-board planning is unchanged.
+- Generate the CLI ledger, Web details and strategy metrics from the chosen history. Preserve future stock IDs and stop on input or validation errors. No new CLI flags or JSON document types.
+- Cover grain constraints, both axes, reversed order, tied scores, remnant use, stock shortages and later input errors. If both runs run out of stock, only independently validated prefixes enter the comparison. The selected diagnostic ledger is still invalid.
+
 ## 0.1.12
 
 - Retry a partial layout with two equal strips when all pieces have the strip width and rotation is disabled. Check the two groups together, including the last kerf on each strip. Use the new assignment only if every piece fits. Stop after 65,536 sum transitions and retain the original plan if the search is inconclusive.

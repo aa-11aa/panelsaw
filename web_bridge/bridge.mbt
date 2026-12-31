@@ -243,97 +243,35 @@ fn handle_multi_compare(src : String, cs : @panelsaw.PlanStrategy) -> String {
 }
 
 ///|
-fn run_cross_batch_detail(
+fn cross_batch_detail(
   doc : @protocol.CrossBatchOrderDoc,
-  ss : @panelsaw.StockSelectionStrategy,
-  cs : @panelsaw.PlanStrategy,
+  recs : Array[@panelsaw.BatchRecord],
+  seq_val : @panelsaw.BatchValidationResult,
+  row : @protocol.CrossBatchStrategyRow,
 ) -> @protocol.JsonVal {
-  let reserved_future_ids : Array[String] = []
-  for b in doc.batches {
-    for stock in b.added_new_boards {
-      reserved_future_ids.push(stock.id)
-    }
-  }
-  let working = doc.initial_inventory.clone()
-  let recs : Array[@panelsaw.BatchRecord] = []
   let batch_replays : Array[@protocol.JsonVal] = []
   let batch_svgs : Array[@protocol.JsonVal] = []
-  let mut aborted = false
-  let mut failed_batch_id : String? = None
-  let skipped_batch_ids : Array[String] = []
-  let mut abort_reason : String? = None
-
-  for idx = 0; idx < doc.batches.length(); idx = idx + 1 {
-    let b = doc.batches[idx]
-    let opening_snap = working.clone()
-    let (plan, closing) = @panelsaw.plan_batch_with_additions(
-      working,
-      b.added_new_boards,
-      b.order,
-      ss,
-      cs,
-      reserved_future_ids~,
-    )
+  let mut opening = doc.initial_inventory
+  for b in recs {
     let mrep = @replay.build_multi_board_replay(
-      opening_snap,
+      opening,
       b.added_new_boards,
       b.order,
-      plan,
-      closing,
+      b.plan,
+      b.closing_inventory,
     )
     let svg = @render.render_multi_board_svg(
-      opening_snap,
+      opening,
       b.added_new_boards,
       b.order,
-      plan,
-      closing,
+      b.plan,
+      b.closing_inventory,
     )
-    batch_replays.push(@replay_output.multi(mrep, plan))
+    batch_replays.push(@replay_output.multi(mrep, b.plan))
     batch_svgs.push(@protocol.JsonVal::JString(svg))
-    let commit_res = working.commit_batch(
-      b.added_new_boards,
-      b.order,
-      plan,
-      closing,
-    )
-    recs.push({
-      added_new_boards: b.added_new_boards,
-      order: b.order,
-      plan,
-      closing_inventory: closing,
-    })
-    if !commit_res.is_valid ||
-      plan.status == NoPlanFound ||
-      plan.status == InvalidInput {
-      aborted = true
-      failed_batch_id = Some(b.order.batch_id)
-      abort_reason = Some(
-        if plan.status == InvalidInput {
-          match plan.input_issues.get(0) {
-            Some(issue) if issue.code == HistoryCapacityUnresolved =>
-              "HistoryCapacityUnresolved: batch \{b.order.batch_id} needs more stock lineage to verify capacity within the search budget. Infeasibility is unproven."
-            Some(issue) if issue.code == ParentChildrenAreaExceeded =>
-              "ParentChildrenAreaExceeded: batch \{b.order.batch_id} has a proven inventory capacity conflict."
-            Some(issue) if issue.code == RemnantExceedsParent =>
-              "RemnantExceedsParent: batch \{b.order.batch_id} violates parent stock dimensions."
-            _ => "Batch \{b.order.batch_id} has invalid input."
-          }
-        } else if plan.status == NoPlanFound {
-          "Batch \{b.order.batch_id} found no feasible cutting plan for current stock; remaining batches skipped."
-        } else {
-          "Batch \{b.order.batch_id} failed independent validation commit; remaining batches skipped."
-        },
-      )
-      for rem = idx + 1; rem < doc.batches.length(); rem = rem + 1 {
-        skipped_batch_ids.push(doc.batches[rem].order.batch_id)
-      }
-      break
-    }
+    opening = b.closing_inventory
   }
-  let seq_val = @panelsaw.validate_multi_batch_sequence(
-    doc.initial_inventory,
-    recs,
-  )
+  let { aborted, failed_batch_id, skipped_batch_ids, abort_reason, .. } = row
   @protocol.JsonVal::JObject([
     (
       "ledger",
@@ -391,7 +329,8 @@ fn handle_cross_batch_exec(
     Ok(d) => d
     Err(e) => return proto_err_envelope(e)
   }
-  let detail = run_cross_batch_detail(doc, ss, cs)
+  let (records, validation, row) = @protocol.execute_cross_batch(doc, ss, cs)
+  let detail = cross_batch_detail(doc, records, validation, row)
   @protocol.stringify_json(
     @protocol.JsonVal::JObject([
       ("ok", @protocol.JsonVal::JBool(true)),
@@ -409,12 +348,19 @@ fn handle_cross_batch_compare(
     Ok(d) => d
     Err(e) => return proto_err_envelope(e)
   }
-  let cmp = @protocol.compare_cross_batch_strategies(doc, cs)
-  let details : Array[(String, @protocol.JsonVal)] = [
-    ("new-first", run_cross_batch_detail(doc, NewStockFirst, cs)),
-    ("remnant-first", run_cross_batch_detail(doc, RemnantFirst, cs)),
-    ("best-fit", run_cross_batch_detail(doc, BestFit, cs)),
-  ]
+  let details : Array[(String, @protocol.JsonVal)] = []
+  let cmp = @protocol.compare_cross_batch_with_details(doc, cs, fn(
+    records,
+    validation,
+    row,
+  ) {
+    let label = match row.stock_strategy {
+      NewStockFirst => "new-first"
+      RemnantFirst => "remnant-first"
+      BestFit => "best-fit"
+    }
+    details.push((label, cross_batch_detail(doc, records, validation, row)))
+  })
   @protocol.stringify_json(
     @protocol.JsonVal::JObject([
       ("ok", @protocol.JsonVal::JBool(true)),

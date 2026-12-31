@@ -221,6 +221,7 @@ fn evaluate_stock_candidate(
   remaining : Array[OrderPart],
   order : BatchOrder,
   cut_strategy : PlanStrategy,
+  pairs : PairSearch,
 ) -> CandidateEvaluation? {
   let eff_rules = effective_rules_for_stock(stock, order)
   let board : Board = { width: stock.width, height: stock.height, }
@@ -262,7 +263,9 @@ fn evaluate_stock_candidate(
     return None
   }
 
-  let raw_plan = plan_cuts(board, eff_rules, proxy_parts, cut_strategy)
+  let raw_plan = plan_cuts_with_pairs(
+    board, eff_rules, proxy_parts, cut_strategy, pairs,
+  )
   match raw_plan.status {
     Complete | Partial => ()
     InvalidInput | NoPlanFound => return None
@@ -473,6 +476,54 @@ pub fn plan_batch_with_additions(
   cut_strategy : PlanStrategy,
   reserved_future_ids~ : Array[String] = [],
 ) -> (MultiBoardPlan, Inventory) {
+  // Compare complete batches, too. A newly filled sheet can out-rank
+  // a sufficient remnant in BestFit's per-board candidate ordering.
+  let pairs : PairSearch = { enabled: true, used: false, }
+  let paired = plan_batch_with_pairs(
+    opening_inventory, added_new_boards, order, stock_strategy, cut_strategy, reserved_future_ids,
+    pairs,
+  )
+  if !pairs.used || paired.0.status == InvalidInput {
+    return paired
+  }
+  let greedy = plan_batch_with_pairs(
+    opening_inventory,
+    added_new_boards,
+    order,
+    stock_strategy,
+    cut_strategy,
+    reserved_future_ids,
+    { enabled: false, used: false, },
+  )
+  let current = BusinessScore::from_stats(paired.0.stats)
+  let other = BusinessScore::from_stats(greedy.0.stats)
+  if compare_business_scores(other, current) >= 0 {
+    return paired
+  }
+  let check = validate_batch_transition(
+    opening_inventory,
+    added_new_boards,
+    order,
+    greedy.0,
+    greedy.1,
+  )
+  if check.is_valid {
+    greedy
+  } else {
+    paired
+  }
+}
+
+///|
+fn plan_batch_with_pairs(
+  opening_inventory : Inventory,
+  added_new_boards : Array[StockItem],
+  order : BatchOrder,
+  stock_strategy : StockSelectionStrategy,
+  cut_strategy : PlanStrategy,
+  reserved_future_ids : Array[String],
+  pairs : PairSearch,
+) -> (MultiBoardPlan, Inventory) {
   let bid = Some(order.batch_id)
   let input_issues = validate_batch_order(order)
   if input_issues.length() > 0 {
@@ -620,7 +671,10 @@ pub fn plan_batch_with_additions(
         let ordered = sort_stock_candidates(avail, false)
         let mut found : CandidateEvaluation? = None
         for item in ordered {
-          match evaluate_stock_candidate(item, remaining, order, cut_strategy) {
+          match
+            evaluate_stock_candidate(
+              item, remaining, order, cut_strategy, pairs,
+            ) {
             Some(ev) => {
               found = Some(ev)
               break
@@ -634,7 +688,10 @@ pub fn plan_batch_with_additions(
         let ordered = sort_stock_candidates(avail, true)
         let mut found : CandidateEvaluation? = None
         for item in ordered {
-          match evaluate_stock_candidate(item, remaining, order, cut_strategy) {
+          match
+            evaluate_stock_candidate(
+              item, remaining, order, cut_strategy, pairs,
+            ) {
             Some(ev) => {
               found = Some(ev)
               break
@@ -647,7 +704,10 @@ pub fn plan_batch_with_additions(
       BestFit => {
         let mut best : CandidateEvaluation? = None
         for item in avail {
-          match evaluate_stock_candidate(item, remaining, order, cut_strategy) {
+          match
+            evaluate_stock_candidate(
+              item, remaining, order, cut_strategy, pairs,
+            ) {
             Some(ev) =>
               match best {
                 None => best = Some(ev)
